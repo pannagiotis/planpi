@@ -15,6 +15,9 @@ Say "plan pi"; where only plain letters will do, it is `planpi`.
 [Python](#python-everywhere) · [Debugger](#a-python-debugger) · [Browser](#a-web-browser) ·
 [Machines](#several-machines-one-screen) · [Word processor](#a-word-processor) · [Start it](#starting-it)
 
+Plan Π has two environments with the same programs: **rio**, after the one of Plan 9, with which it starts, and a **desktop** with a bar
+and titles. Each picture below is there twice, first in rio and then on the desktop.
+
 ### Python everywhere
 
 The desktop, the browser, the editor and the commands of the shell are Python programs, which you can read and change.
@@ -37,7 +40,13 @@ libraries from PyPI that are written in Python only. [PYTHON.md](PYTHON.md) says
 
 ### A Python debugger
 
-![The debugger, stopped at a breakpoint: the program, its variables, the calls and the output](docs/debugger.png)
+In rio:
+
+![The debugger, stopped at a breakpoint: the program, its variables, the calls and the output; in rio](docs/debugger-rio.png)
+
+On the desktop:
+
+![The debugger, stopped at a breakpoint: the program, its variables, the calls and the output; on the desktop](docs/debugger.png)
 
 Step over, in and out; breakpoints, also with a condition; bookmarks. Lists and objects open with a click, what has changed
 is red, and values can be changed while the program is stopped. An exception that nobody catches stops the program where it
@@ -45,7 +54,13 @@ happened, with all variables as they were. [More](WINDOWS.md#debugger)
 
 ### A web browser
 
-![The browser, showing Wikipedia's article about Voyager 1](docs/browser.png)
+In rio:
+
+![The browser, showing Wikipedia's article about Voyager 1; in rio](docs/browser-rio.png)
+
+On the desktop:
+
+![The browser, showing Wikipedia's article about Voyager 1; on the desktop](docs/browser.png)
 
 Written for Plan Π, not a port: HTML, style sheets, tables, forms and pictures (PNG, JPEG, GIF, WebP, SVG), over encrypted connections.
 JavaScript (by QuickJS) is off, and runs only for the sites that you trust. It doesn't show every page as a large browser does.
@@ -53,15 +68,28 @@ JavaScript (by QuickJS) is off, and runs only for the sites that you trust. It d
 
 ### Several machines, one screen
 
-![The file manager and an editor that run on the machine ann, and graphs of both machines side by side](docs/machines.png)
+In rio:
+
+![The file manager and an editor that run on the machine ann, and graphs of both machines side by side; in rio](docs/machines-rio.png)
+
+On the desktop:
+
+![The file manager and an editor that run on the machine ann, and graphs of both machines side by side; on the desktop](docs/machines.png)
 
 A program can run on one machine and have its windows on another. Here Files and the Editor are programs of the machine
 "ann" and show its files, and `stats` shows both machines side by side. The connection is encrypted, and each machine decides what the other may do.
-Two of them run on one computer with `make run` and `make second`. [More](#other-machines)
+Two of them run on one computer with `make run` and `make second`. In rio, windows from another machine have an
+orange edge. [More](#other-machines)
 
 ### A word processor
 
-![The Writer with a document: titles, a picture and a list](docs/writer.png)
+In rio:
+
+![The Writer with a document: titles, a picture and a list; in rio](docs/writer-rio.png)
+
+On the desktop:
+
+![The Writer with a document: titles, a picture and a list; on the desktop](docs/writer.png)
 
 The Writer opens and saves `.docx`, the files of Word and LibreOffice: titles, fonts, colors, lists, pictures and pages.
 It can't keep tables, headers and notes, and asks before saving would remove them. [More](WINDOWS.md#writer)
@@ -739,8 +767,8 @@ Open Font License (`root/lib/fonts/LICENSE.txt`).
 lwIP is under a BSD licence (`third_party/lwip/COPYING`), Mbed TLS under Apache 2.0
 (`third_party/mbedtls/LICENSE`), QuickJS under the MIT licence (`third_party/quickjs/LICENSE`), TweetNaCl in the public domain. The certificates are Mozilla's, under MPL 2.0.
 
-The article in the picture of the browser (`docs/browser.png`) is Wikipedia's, under CC BY-SA 4.0; the picture of the
-spacecraft in it is NASA's.
+The article in the pictures of the browser (`docs/browser-rio.png`, `docs/browser.png`) is Wikipedia's, under CC BY-SA 4.0; the picture of the
+spacecraft in them is NASA's.
 
 Plan Π is an independent project. It has no connection with Bell Labs, Nokia or the Plan 9 Foundation, and contains no code of Plan 9.
 
