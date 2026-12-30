@@ -1,21 +1,72 @@
 # Plan Π
 
-A small 32-bit x86 operating system, written in C and GNU assembly. Its programs are written in
-Python, and nearly everything is a file or a folder: a window is a folder in `/windows`, and the
-limits of a program are a text file in `/limits`.
+**A small operating system whose programs are all written in Python**, with its own desktop, Python debugger, web browser
+and word processor, and with windows that can come from another machine.
 
-The name says where many of its ideas come from: Plan 9. Say "plan pi"; where only plain letters
-will do, it is `planpi`.
+The kernel is written in C and GNU assembly, for 32-bit x86. Nearly everything is a file or a folder: a window is a folder in
+`/windows`, and what a program may do is a text file in `/limits`. The name says where many of these ideas come from: Plan 9.
+Say "plan pi"; where only plain letters will do, it is `planpi`.
 
-![The debugger in Plan Π](docs/debugger.png)
+[Python](#python-everywhere) · [Debugger](#a-python-debugger) · [Browser](#a-web-browser) ·
+[Machines](#several-machines-one-screen) · [Word processor](#a-word-processor) · [Start it](#starting-it)
 
-**What is in it**
+### Python everywhere
+
+The desktop, the browser, the editor and the commands of the shell are Python programs, which you can read and change.
+A program with a window is this short:
+
+```python
+from window import Window
+
+w = Window("Hello", width=200, height=120)
+w.add("text", "label", "What is your name?")
+w.add("field", "name")
+w.add("button", "ok", "OK")
+for event in w.events():
+    if event.kind == "click":
+        w["label"].text = "Hello " + w["name"].text
+```
+
+It is MicroPython, changed to behave more like the usual Python, with many modules of the standard library, and `pip` for
+libraries from PyPI that are written in Python only. [PYTHON.md](PYTHON.md) says what works and what doesn't.
+
+### A Python debugger
+
+![The debugger, stopped at a breakpoint: the program, its variables, the calls and the output](docs/debugger.png)
+
+Step over, in and out; breakpoints, also with a condition; bookmarks. Lists and objects open with a click, what has changed
+is red, and values can be changed while the program is stopped. An exception that nobody catches stops the program where it
+happened, with all variables as they were. [More](WINDOWS.md#debugger)
+
+### A web browser
+
+![The browser, showing Wikipedia's article about Plan 9](docs/browser.png)
+
+Written for Plan Π, not a port: HTML, style sheets, tables, forms and pictures (PNG, JPEG, GIF, WebP, SVG), over encrypted connections.
+JavaScript (by QuickJS) is off, and runs only for the sites that you trust. It doesn't show every page as a large browser does.
+[More](WINDOWS.md#browser)
+
+### Several machines, one screen
+
+![An editor and a clock that run on the machine ann, and graphs of both machines side by side](docs/machines.png)
+
+A program can run on one machine and have its windows on another. Here the editor and the cat are programs of the machine
+"ann", and `stats` shows both machines side by side. The connection is encrypted, and each machine decides what the other may do.
+Two of them run on one computer with `make run` and `make second`. [More](#other-machines)
+
+### A word processor
+
+![The Writer with a document: titles, a picture and a list](docs/writer.png)
+
+The Writer opens and saves `.docx`, the files of Word and LibreOffice: titles, fonts, colors, lists, pictures and pages.
+It can't keep tables, headers and notes, and asks before saving would remove them. [More](WINDOWS.md#writer)
+
+### And also
 
 - two environments: a desktop, and one after Plan 9's rio
-- a web browser, mail, a word processor for `.docx`, an editor, a Python debugger, acme, a plumber, and more
-- windows of programs that run on another machine
+- mail, files, paint, calendar, and Plan 9's acme and plumber
 - limits for each program: which files it may see and change, and whether it may use the network
-- ssh, scp, sftp, an FTP server, and `pip` for many libraries from PyPI
+- ssh, scp, sftp and an FTP server
 
 **What it isn't:** a system for daily use. It is a hobby project, made for QEMU and not tried on
 real hardware. No outside expert has checked its security: don't trust it with important passwords or data.
@@ -681,6 +732,8 @@ Open Font License (`root/lib/fonts/LICENSE.txt`).
 
 lwIP is under a BSD licence (`third_party/lwip/COPYING`), Mbed TLS under Apache 2.0
 (`third_party/mbedtls/LICENSE`), QuickJS under the MIT licence (`third_party/quickjs/LICENSE`), TweetNaCl in the public domain. The certificates are Mozilla's, under MPL 2.0.
+
+The article in the picture of the browser (`docs/browser.png`) is Wikipedia's, under CC BY-SA 4.0; Glenda, the rabbit in it, was drawn by Renée French.
 
 ## Next
 
