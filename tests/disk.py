@@ -61,10 +61,19 @@ def use(kernel, tmp):
         vm.run("mkdir /windows/note")
         vm.run("write /windows/note/contents Still here")
         vm.run("/apps/calculator.py &")
+        vm.put("/ask.py", "import time\nfrom window import Window\nw = Window('Ask')\nw.add('field', 'word', secret='yes')\n"
+                          "for i in range(1, 9):\n    w['word'].text = '-'.join(['very', 'secret', 'word'])[:i * 2]\n    time.sleep(0.3)\n"
+                          "w['word'].text = '-'.join(['very', 'secret', 'word'])\ntime.sleep(60)\n")
+        vm.run("python /ask.py &")
+        time.sleep(5)
+        check("disk: a password is typed", "very-secret-word" in vm.run("cat /windows/Ask/word/contents"))
         time.sleep(1)
         vm.run("sync")
         check("disk: the status bar says so", "files saved" in vm.text(0) or time.sleep(1.2) or "files saved" in vm.text(0), vm.text(0))
         off(vm)
+    with open(image, "rb") as f:
+        data = f.read()
+    check("disk: nothing of what was typed in a program's window", b"very-sec" not in data and b"secret: yes" not in data and b"Still here" in data)
     # A disk of an earlier version, whose label has another name
     with open(image, "r+b") as f:
         label = f.read(512)

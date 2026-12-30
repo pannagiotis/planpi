@@ -417,6 +417,23 @@ static bool says_pid(const struct node *n, int pid) {      /* "pid: 12" among it
     return false;
 }
 
+/* Whether what is in /windows belongs on the disk. Windows of programs don't: they end with their programs,
+ * and what somebody types there may be a password. Nor do those without contents: a program may be making one. */
+bool fs_window_lasts(const struct node *w) {
+    if (!w->dir) return true;
+    bool found = false;
+    struct node *n = (struct node *)w, **c = child_link(n, "contents", &found);
+    if (!found || (*c)->dir) return false;
+    const char *text = (*c)->data;
+    size_t size = (*c)->size;
+    for (size_t i = 0; i < size && text[i] != '\n';) {
+        if (size - i >= 5 && !memcmp(text + i, "pid: ", 5)) return false;
+        while (i < size && text[i] != '\n') i++;
+        i++;
+    }
+    return true;
+}
+
 void fs_windows(int pid, char *out, size_t cap) {
     size_t used_up = 0;
     *out = 0;

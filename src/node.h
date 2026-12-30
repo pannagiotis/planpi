@@ -22,5 +22,6 @@ extern uint32_t fs_save_count;                  /* counts changes that belong on
 extern struct node *fs_graves;                  /* deleted, but still on the disk; linked by next */
 extern bool fs_keep_graves;
 extern size_t fs_limit;                         /* bytes for all files; 0 = only what RAM allows */
+bool fs_window_lasts(const struct node *w);      /* a window that isn't a program's: see fs.c */
 bool fs_attach(struct node *parent, struct node *n); /* false if the name is taken or there is no room */
 void fs_forget(void);                           /* empties the tree, without touching the disk */

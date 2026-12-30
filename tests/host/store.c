@@ -87,8 +87,10 @@ bool disk_flush(void) {
 
 /* ---- one life of the computer ---- */
 static uint32_t state(const struct node *dir) {
+    bool in_windows = !strcmp(dir->name, "windows");
     uint32_t sum = 1;
     for (const struct node *n = dir->children; n; n = n->next) {
+        if (in_windows && !fs_window_lasts(n)) continue;    /* a program's: must not be there after a restart */
         sum = crc32(sum, n->name, strlen(n->name) + 1);
         sum = crc32(sum, &n->dir, 1);
         sum = crc32(sum, n->data, n->size);
@@ -99,7 +101,7 @@ static uint32_t state(const struct node *dir) {
 }
 
 static void random_path(char *out) {
-    *out = 0;
+    strcpy(out, rand() % 3 ? "" : "/windows");
     int depth = 1 + rand() % 4;
     for (int i = 0; i < depth; i++) sprintf(out + strlen(out), "/%c", 'a' + rand() % 5);
 }
@@ -111,13 +113,21 @@ static void change_something(void) {
     random_path(b);
     size_t size = rand() % 20 ? (size_t)rand() % 2000 : (size_t)rand() % sizeof data;
     memset(data, rand(), size);
-    switch (rand() % 8) {
+    switch (rand() % 9) {
     case 0: case 1: fs_mkdir(a); break;
     case 2: case 3: fs_write(a, data, size, false); break;
     case 4: fs_write(a, data, size % 100, true); break;
     case 5: fs_rename(a, b); break;
     case 6: fs_remove(a); break;
     case 7: fs_write_at(a, rand() % 3000, data, size % 500); break;
+    case 8:                                     /* a window, of a program or not */
+        fs_mkdir("/windows");
+        sprintf(a, "/windows/%c", 'a' + rand() % 5);
+        fs_mkdir(a);
+        strcat(a, "/contents");
+        const char *text = rand() % 2 ? "title: x\npid: 12\n\n" : "title: x\n\npid: 12\n";
+        fs_write(a, text, strlen(text), false);
+        break;
     }
 }
 

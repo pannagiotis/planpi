@@ -670,7 +670,7 @@ Python, `fonts.get("serif").widths(text, 190)` says where each letter begins.
 | `file: /home/documents/a.txt` | only for windows: the file it shows. The plumber goes to this window instead of opening the file again, and names in it belong to that folder |
 | `focus: name` | only for windows: the part that has the keyboard |
 | `front: 1` | only for windows: with each other value than before, the window comes to the front |
-| `pid` | only for windows: the program it belongs to. The window goes away when that program ends |
+| `pid` | only for windows: the program it belongs to. The window goes away when that program ends, and nothing in it is ever saved to the disk |
 
 Folders whose name starts with a dot are left out.
 

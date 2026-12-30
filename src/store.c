@@ -82,10 +82,30 @@ static void out_node(const struct node *n, uint32_t parent, int kind) {
     out_bytes("\0\0\0", padded(r.size) - r.size);
 }
 
+static const struct node *windows;              /* /windows, while a batch is put together */
+
+static bool left_out(const struct node *dir, const struct node *c) {
+    return c->owner || (dir == windows && !fs_window_lasts(c));
+}
+
+/* What is left out may have been on the disk before, for instance if it was moved there. */
+static uint32_t count_there(const struct node *n) {
+    uint32_t count = n->id != 0;
+    for (const struct node *c = n->children; c; c = c->next) count += count_there(c);
+    return count;
+}
+
+static void take_off(struct node *n, bool all) {
+    if (n->id && !all) out_node(n, 0, DELETED);
+    n->id = 0;
+    n->dirty = true;
+    for (struct node *c = n->children; c; c = c->next) take_off(c, all);
+}
+
 static uint32_t cost(const struct node *dir, bool all) {
     uint32_t sum = 0;
     for (const struct node *c = dir->children; c; c = c->next) {
-        if (c->owner) continue;
+        if (left_out(dir, c)) { if (!all) sum += count_there(c) * sizeof(struct record); continue; }
         if (all || c->dirty) sum += sizeof(struct record) + padded(c->size);
         sum += cost(c, all);
     }
@@ -94,7 +114,7 @@ static uint32_t cost(const struct node *dir, bool all) {
 
 static void out_tree(struct node *dir, bool all) {
     for (struct node *c = dir->children; c; c = c->next) {
-        if (c->owner) continue;                 /* not for the disk */
+        if (left_out(dir, c)) { take_off(c, all); continue; }
         if (all || !c->id) c->id = ++last_id;
         if (all || c->dirty) out_node(c, dir->id, c->dir ? FOLDER : FILE);
         c->dirty = false;
@@ -104,7 +124,7 @@ static void out_tree(struct node *dir, bool all) {
 
 static uint32_t count_new(const struct node *dir) {
     uint32_t n = 0;
-    for (const struct node *c = dir->children; c; c = c->next) if (!c->owner) n += !c->id + count_new(c);
+    for (const struct node *c = dir->children; c; c = c->next) if (!left_out(dir, c)) n += !c->id + count_new(c);
     return n;
 }
 
@@ -128,6 +148,7 @@ static bool save(void) {
     if (half < 0 && !write_label()) return false;
     preempt_disable();
     uint32_t count = fs_save_count, graves = 0;
+    for (windows = fs_root.children; windows && strcmp(windows->name, "windows"); windows = windows->next) { }
     for (struct node *n = fs_graves; n; n = n->next) graves++;
     uint32_t bytes = cost(&fs_root, false) + graves * sizeof(struct record);
     if (!bytes && half >= 0) {                  /* changed and changed back */
