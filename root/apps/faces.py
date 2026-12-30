@@ -10,6 +10,7 @@ import re
 import sys
 
 import _image
+import notice
 import planpi
 from gallery import KINDS, choose, small
 from mailaccount import advice, load, servers
@@ -257,7 +258,7 @@ class Faces:
     def setup(self, password=False):
         """Asks for the account, and closes when the server has taken it. password: only that is missing."""
         old = load(ACCOUNT)
-        w = Window("faces: your mail", width=520, height=290, resizable="no", place="center")
+        w = Window("faces: your mail", width=520, height=330, resizable="no", place="center")
         try:
             keep = "password" in old
             w.add("text", "t0", "faces shows who has written to you. It only looks: messages stay unread.", x=16, y=14, width=-16)
@@ -267,6 +268,7 @@ class Faces:
                       x=130, y=y, width=-16, height=26, secret="yes" if name == "password" else None)
             w.add("text", "advice", advice(old.get("user", "")), x=130, y=154, width=-16, height=48, color="grey")
             w.add("text", "result", x=16, y=208, width=-16, height=32, color="red")
+            w.add("text", "notice", notice.MAIL, x=16, y=-88, width=-16, height=32, color="red")
             w.add("button", "keep", "Password: " + ("keep it" if keep else "ask each time"), x=16, y=-40, width=200, height=28)
             w.add("button", "ok", "Connect", x=-112, y=-40, width=96, height=28)
             w.set(focus="password" if password else "address")

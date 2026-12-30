@@ -1,6 +1,7 @@
 """Asks for the other computer, and logs in there, or shows its files: /bin/ssh.py and /bin/far.py do that."""
 import os
 
+import notice
 import planpi
 from sshlib import SSHError, parse_target
 from window import Window
@@ -38,7 +39,7 @@ def far(user, host, port, folder, changes):
 
 def main():
     last = read(LAST)
-    w = Window("SSH", width=440, height=212, resizable="no", place="center")
+    w = Window("SSH", width=440, height=256, resizable="no", place="center")
     w.add("text", "label", "Another computer:", x=16, y=16, width=-16)
     w.add("field", "target", last, x=16, y=40, width=-16, select=1 if last else None)
     w.add("text", "note", "For example ann@192.168.1.5 or ann@server:2222", x=16, y=72, width=-16, color="grey")
@@ -47,6 +48,7 @@ def main():
     w.add("button", "changes", READ_ONLY, x=16, y=168, width=136, height=28)
     w.add("button", "files", "Its files", x=248, y=168, width=88, height=28)
     w.add("button", "ok", "Log in", x=344, y=168, width=80, height=28)
+    w.add("text", "notice", notice.REMOTE, x=16, y=210, width=-16, height=32, color="red")
     w.set(focus="target")
 
     def say(text, color="grey"):

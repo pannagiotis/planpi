@@ -1,6 +1,7 @@
 """The FTP server: on or off, who may connect, and their passwords. It changes the files in /ftp."""
 import sys
 
+import notice
 import planpi
 import ftp_settings as ftp
 from window import Window, dialog
@@ -12,7 +13,7 @@ if not planpi.admin():                       # who may connect is for the admini
         pass
     sys.exit()
 
-w = Window("FTP server", width=560, height=532, resizable="no", x=200, y=60)
+w = Window("FTP server", width=560, height=560, resizable="no", x=200, y=60)
 w.add("text", "state", x=16, y=17, width=400, height=16)
 w.add("button", "switch", x=-126, y=10, width=110, height=30)
 w.add("text", "t1", "Addresses that may connect; nobody else can", x=16, y=52, color="blue")
@@ -33,6 +34,7 @@ w.add("list", "log", x=16, y=394, width=-16, height=74)
 w.add("text", "t6", "Address of the computer that runs QEMU", x=16, y=480, color="blue")
 w.add("text", "t7", "Only needed for connections from other\ncomputers, such as 192.168.1.10", x=200, y=496, width=-16, height=32, color="grey")
 w.add("field", "address", x=16, y=498, width=170, height=26)
+w.add("text", "notice", notice.REMOTE.replace("\n", " "), x=16, y=534, width=-16, height=16, color="red")
 w.set(focus="allow")
 write = True
 names = []

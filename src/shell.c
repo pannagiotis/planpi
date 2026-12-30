@@ -887,6 +887,7 @@ void shell_main(void *arg) {
     if (setting("machines", start, sizeof start) && !strcmp(start, "on")) { strlcpy(line, "/bin/linkd.py &", sizeof line); run_line(line); strlcpy(line, "/bin/startd.py &", sizeof line); run_line(line); }
     int with = admin_from_outside || console_from_outside ? WITH_CONSOLE : choose_start();
     if (with != WITH_CONSOLE) { ksnprintf(line, sizeof line, "desktop %s", starts[with]); run_line(line); }
+    else kprintf("Plan Π is a test system: don't trust it when it is connected to other computers,\nor with your email.\n");
     if (admin_from_outside) { shell_admin = true; kprintf("Started with \"admin\": this shell is the administrator's, without a password, until \"exit\". passwd sets a new one.\n"); }
     for (;;) {
         task_reap();                            /* what has ended isn't in /proc any more */

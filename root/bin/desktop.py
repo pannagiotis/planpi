@@ -6,6 +6,7 @@ import os
 import sys
 import time
 
+import notice
 import planpi
 import _font
 import _screen as screen
@@ -2687,4 +2688,6 @@ try:
 except OSError as e:
     sys.exit(f"desktop: {e}")
 os.makedirs(ROOT, exist_ok=True)
+if not os.path.exists(notice.SEEN) and not os.path.exists(ROOT + "/A test system"):
+    start("/bin/testsystem.py")
 Desktop().run()

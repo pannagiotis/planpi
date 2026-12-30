@@ -1,11 +1,12 @@
 """Machines: other computers with Plan Π. Their programs can have windows here, and those of this one there. It changes the files in /machines."""
 import os
 
+import notice
 import planpi
 import machine_files as machines
 from window import Window, dialog
 
-w = Window("Machines", width=620, height=438, resizable="no", x=180, y=70)
+w = Window("Machines", width=620, height=462, resizable="no", x=180, y=70)
 w.add("text", "state", x=16, y=17, width=460, height=16)
 w.add("button", "switch", x=-126, y=10, width=110, height=30)
 w.add("text", "t1", "Other computers with Plan Π; nobody else can connect", x=16, y=52, color="blue")
@@ -18,6 +19,7 @@ w.add("button", "start", "Run a program from there", x=-216, y=248, width=200, h
 w.add("text", "t2", "What happened", x=16, y=290, color="blue")
 w.add("list", "log", x=16, y=312, width=-16, height=74)
 w.add("text", "note", "", x=16, y=396, width=-16, height=32, color="grey")
+w.add("text", "notice", notice.REMOTE.replace("\n", " "), x=16, y=436, width=-16, height=16, color="red")
 w.set(focus="machines")
 names = []
 

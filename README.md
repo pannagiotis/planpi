@@ -7,6 +7,11 @@ The kernel is written in C and GNU assembly, for 32-bit x86. Nearly everything i
 `/windows`, and what a program may do is a text file in `/limits`. The name says where many of these ideas come from: Plan 9.
 Say "plan pi"; where only plain letters will do, it is `planpi`.
 
+> [!WARNING]
+> **Plan Π is a test system.** Don't trust it when it is connected to other computers (ssh, scp, sftp, far, Machines, the FTP server),
+> and don't trust it with your email. No outside expert has checked its security: don't use it with important passwords,
+> keys, messages or files. Plan Π says so itself at the first start, and in the programs concerned.
+
 [Python](#python-everywhere) · [Debugger](#a-python-debugger) · [Browser](#a-web-browser) ·
 [Machines](#several-machines-one-screen) · [Word processor](#a-word-processor) · [Start it](#starting-it)
 
@@ -69,7 +74,7 @@ It can't keep tables, headers and notes, and asks before saving would remove the
 - ssh, scp, sftp and an FTP server
 
 **What it isn't:** a system for daily use. It is a hobby project, made for QEMU and not tried on
-real hardware. No outside expert has checked its security: don't trust it with important passwords or data.
+real hardware. See also the warning at the top.
 
 ## Starting it
 
@@ -135,7 +140,8 @@ counts down for 4 seconds, in which a key chooses something else for this time:
 | Enter | at once what would come by itself |
 
 "Plan Π starts with" in General settings changes what comes by itself; `start` and `wait` are its lines in the
-[settings](#settings-and-keyboard). F12 returns to the text screen, `desktop` shows the graphics again, and `desktop rio` or
+[settings](#settings-and-keyboard). At the first start a window says that this is a test system; once you have pressed
+"I understand", `/home/settings/notice` is there and it doesn't come again. F12 returns to the text screen, `desktop` shows the graphics again, and `desktop rio` or
 `desktop desktop` says as which. `make run-serial` and `make run ADMIN=1` start with the console, without counting.
 
 The desktop's menu has a browser for the web: [WINDOWS.md](WINDOWS.md#browser).

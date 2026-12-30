@@ -4,6 +4,7 @@ import select
 import sys
 from textwrap import wrap
 
+import notice
 import planpi
 import sshlib
 from sshlib import KEYS, SSHError
@@ -102,6 +103,7 @@ If you know that this is right: ssh -R {name.replace("[", "").replace("]", "")}"
             ui.tell('Please type "yes" or "no".\n')
         sshlib.remember_key(name, blob)
         return True
+    ui.tell(notice.REMOTE.replace("\n", " ") + "\n")
     t = sshlib.connect(host, port, ui.wait, check_host, timeout)
     try:
         keys = load_keys(key, ui.tell)

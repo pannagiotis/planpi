@@ -10,6 +10,7 @@ BACK = 0x777777                                 # rio's grey
 def start(kernel):
     with tempfile.TemporaryDirectory() as tmp:
         use(kernel, os.path.join(tmp, "disk.img"))
+    notice(kernel)
     ending(kernel)
 
 
@@ -83,6 +84,33 @@ def use(kernel, image):
         time.sleep(1.5)
         out = vm.run("cat /home/settings/general")
         check("start: a menu in General settings", re.search("\nstart: (desktop|console)\r", out), out)
+    finally:
+        vm.close()
+
+
+def notice(kernel):
+    """At the first start: this is a test system. Until the user has pressed the button."""
+    with tempfile.TemporaryDirectory() as folder:
+        disk = folder + "/disk.img"
+        with open(disk, "wb") as f:
+            f.truncate(64 << 20)
+        for title, start, comes, key in (("at the first start, in rio", "1", True, "esc"), ("again, if it was only closed; on the desktop too", "2", True, "ret"),
+                                         ("not after \"I understand\"", "1", False, None)):
+            vm = VM(kernel, "128M", disk=disk, start=start)
+            try:
+                time.sleep(4)
+                check("start: the notice about the test system comes " * comes + "start: the notice comes " * (not comes) + title, ("A test system" in vm.run("ls /windows")) == comes)
+                if key:
+                    vm.keys(key)
+                    time.sleep(1.5)
+                    check("start: its window closes", "A test system" not in vm.run("ls /windows"))
+                    check("start: it is remembered only after the button", ("was read on" in vm.run("cat /home/settings/notice")) == (key == "ret"))
+                vm.run("sync")
+            finally:
+                vm.close()
+    vm = VM(kernel, "128M", start="3")
+    try:
+        check("start: the console says it too", "is a test system" in vm.boot, vm.boot)
     finally:
         vm.close()
 

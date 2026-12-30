@@ -17,6 +17,7 @@ from html import unescape
 from urllib.parse import urlsplit
 
 import mailtext
+import notice
 import planpi
 from choosing import choose, free_name, size_of
 from editing import ctrl
@@ -365,6 +366,7 @@ class Mail:
         for name, title, width in ("new", "New", 64), ("reply", "Reply", 70), ("all", "Reply to all", 116), ("forward", "Forward", 80), ("delete", "Delete", 76), ("unread", "Unread", 76):
             w.add("button", name, title, x=x, y=6, width=width, height=26)
             x += width + 6
+        w.add("text", "notice", "Test system: don't trust it yet", x=532, y=11, width=-80, height=16, color="red")
         w.add("button", "setup", "Setup", x=-76, y=6, width=68, height=26)
         w.add("list", "folders", x=0, y=BAR, width=SIDE, height=-26)
         w.add("list", "messages", x=SIDE + 2, y=BAR, width=0, height=LIST, columns="190 0 -136", header="From|Subject|Date")
@@ -839,7 +841,7 @@ class Mail:
         old = load(ACCOUNT)
         faces = {} if old else load("/home/faces/account")          # the same mail, most likely
         known = old or {"user": faces.get("user", ""), "imap": faces.get("server", ""), "own": faces.get("own", ""), "password": faces.get("password", "")}
-        w = Window("Mail: your account", width=540, height=374, resizable="no", place="center")
+        w = Window("Mail: your account", width=540, height=414, resizable="no", place="center")
         try:
             keep = "password" in old
             own = known.get("own") == "yes"
@@ -849,6 +851,7 @@ class Mail:
                 w.add("field", name, value, x=130, y=y, width=-16, height=26, secret="yes" if name == "password" else None)
             w.add("text", "advice", advice(known.get("user", "")), x=130, y=186, width=-16, height=48, color="grey")
             w.add("text", "result", "The password of faces is used if you give none." if faces.get("password") else "", x=16, y=246, width=-16, height=64, color="red")
+            w.add("text", "notice", notice.MAIL, x=16, y=-88, width=-16, height=32, color="red")
             w.add("button", "keep", "Password: " + ("keep it" if keep else "ask each time"), x=16, y=-40, width=200, height=28)
             w.add("button", "ok", "Connect", x=-112, y=-40, width=96, height=28)
             w.set(focus="password" if password else "address" if known.get("user") == "" else "password")

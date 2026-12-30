@@ -105,6 +105,9 @@ class VM:
     def run(self, line):
         if not getattr(self, "is_usual", True) and "administrator" not in self.shown and self.SYSTEM.match(line):        # preparing a test
             return line + "\r\n" + self.admin(line)
+        if line.split(" ")[0] == "desktop":     # the notice of the first start has a test of its own
+            self.send("write /home/settings/notice read")
+            self.prompt()
         if line == "desktop":                   # most tests type in the Terminal, which isn't shown by itself
             self.send(self.TERMINAL)
             self.prompt()

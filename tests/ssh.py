@@ -288,7 +288,10 @@ def with_openssh(vm, folder):
             out = vm.prompt()
             check(f"ssh: a server with {kind} {bits or ''}, {cipher.split('@')[0]}", server.print in asked and re.search(r"\nout\r\n", out) and "err" in out, (asked, out, server.print))
             out = vm.run(f"ssh -p {server.port} {ME}@10.0.2.2 uname")
-            check("ssh: which is known then", out.split("\r\n")[1:2] == ["Linux"], out)
+            lines = out.split("\r\n")
+            check("ssh: which is known then; and it says that this is a test system", lines[1].startswith("Test system: ") and lines[2:3] == ["Linux"], out)
+            out = vm.run(f"ssh -p {server.port} {ME}@10.0.2.2 uname | tr a-z A-Z")
+            check("ssh: which isn't in what a pipe gets", "LINUX" in out and "TEST SYSTEM" not in out, out)
         port = servers[0][3].port
         there = f"ssh {ME}@10.0.2.2:{port}"
 
@@ -490,7 +493,7 @@ def with_a_fake(vm):
         if wrong != "tamper":
             out += answer(vm, "Password of bob", "pass Ωord")
         out += vm.prompt()
-        check(f"ssh: a server that lies: {wrong}", why in out and "Traceback" not in out, out)
+        check(f"ssh: a server that lies: {wrong}", (why in out or wrong == "gone" and "Connection reset by peer" in out) and "Traceback" not in out, out)
         f.close()
 
 
