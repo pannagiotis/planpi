@@ -40,7 +40,7 @@ happened, with all variables as they were. [More](WINDOWS.md#debugger)
 
 ### A web browser
 
-![The browser, showing Wikipedia's article about Plan 9](docs/browser.png)
+![The browser, showing Wikipedia's article about Voyager 1](docs/browser.png)
 
 Written for Plan Π, not a port: HTML, style sheets, tables, forms and pictures (PNG, JPEG, GIF, WebP, SVG), over encrypted connections.
 JavaScript (by QuickJS) is off, and runs only for the sites that you trust. It doesn't show every page as a large browser does.
@@ -48,10 +48,10 @@ JavaScript (by QuickJS) is off, and runs only for the sites that you trust. It d
 
 ### Several machines, one screen
 
-![An editor and a clock that run on the machine ann, and graphs of both machines side by side](docs/machines.png)
+![The file manager and an editor that run on the machine ann, and graphs of both machines side by side](docs/machines.png)
 
-A program can run on one machine and have its windows on another. Here the editor and the cat are programs of the machine
-"ann", and `stats` shows both machines side by side. The connection is encrypted, and each machine decides what the other may do.
+A program can run on one machine and have its windows on another. Here Files and the Editor are programs of the machine
+"ann" and show its files, and `stats` shows both machines side by side. The connection is encrypted, and each machine decides what the other may do.
 Two of them run on one computer with `make run` and `make second`. [More](#other-machines)
 
 ### A word processor
@@ -733,7 +733,10 @@ Open Font License (`root/lib/fonts/LICENSE.txt`).
 lwIP is under a BSD licence (`third_party/lwip/COPYING`), Mbed TLS under Apache 2.0
 (`third_party/mbedtls/LICENSE`), QuickJS under the MIT licence (`third_party/quickjs/LICENSE`), TweetNaCl in the public domain. The certificates are Mozilla's, under MPL 2.0.
 
-The article in the picture of the browser (`docs/browser.png`) is Wikipedia's, under CC BY-SA 4.0; Glenda, the rabbit in it, was drawn by Renée French.
+The article in the picture of the browser (`docs/browser.png`) is Wikipedia's, under CC BY-SA 4.0; the picture of the
+spacecraft in it is NASA's.
+
+Plan Π is an independent project. It has no connection with Bell Labs, Nokia or the Plan 9 Foundation, and contains no code of Plan 9.
 
 ## Next
 
