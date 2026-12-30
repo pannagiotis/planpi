@@ -29,17 +29,33 @@ the browser saves go to `/home/downloads`, and Files opens a picture in a window
 
 | | |
 |---|---|
-| Alt+Tab, Alt+Shift+Tab | the window used before; hold Alt and press Tab again to go on in the list; Esc: stay |
+| Alt+Tab, Super+Tab; with Shift | the window used before; hold Alt or Super and press Tab again to go on in the list; Esc: stay |
 | Alt+F4 | closes the window; its program may ask first whether to save |
-| Super+D | minimizes all windows, and brings them back; also "Show desktop" in the menu |
+| Super+arrow | the nearest window in that direction; behind the last one, from the other side again |
+| Super+1 to Super+9, Super+0 | another [desktop](#ten-desktops), 1 to 10 |
+| Super+Shift+1 to 0 | moves the window to that desktop; you stay |
+| Super+D | opens an application: type a part of its name, Enter. Up and Down choose another one, Esc closes |
+| Super+R, Super+M | another size, another place: the arrows (with Shift: a little) or the mouse, then Enter or a click. Esc, or the right button: as it was |
+| Super+F, the square next to the X, a double click on the title | the window fills the screen; again: as before |
+| Super+H, `_` | hides (minimizes) a window; so does a click on the active window's name in the bar |
+| Super+Shift+D | hides all windows of this desktop, and brings them back; also "Show desktop" in the menu |
 | Super | opens the menu, and closes it; a letter goes to the next line that begins with it |
-| the square next to the X, a double click on the title, Super+Up | the window fills the screen; again, or Super+Down: as before |
-| `_`, Super+Down | minimizes a window; so does a click on the active window's name in the bar |
 | a click on a name in the bar | shows that window |
 
 Super is the Windows key. Your own desktop may use these keys itself: QEMU gets them
 while it holds the keyboard, after a click in its window or Ctrl-Alt-G. Without that,
 Alt+F4 may close QEMU itself, like pulling the plug.
+
+### Ten desktops
+
+Each window is on one of ten desktops, and the screen shows one of them, in rio too. A program that starts opens its window on the one
+that is shown. The bar has the numbers of those with windows, and a click goes there. rio shows the number
+for a moment, and its menu has all ten, with what is on them, under "More". Alt+Tab, the arrows and the bar only know the windows
+of this desktop; when the plumber or a program brings a window to the front, its desktop comes with it.
+
+These are files, too: `desktop: 3` in a window's `contents` moves it, and the number in `/windows/.desktop` is the one that is shown:
+
+    write /windows/.desktop 3
 
 ## Terminal
 
@@ -119,7 +135,7 @@ Opened on an edge, the menu is for that window, which needn't be chosen again. E
 windows, ends what waits for the mouse, and so does another button while you draw, move or pull: all stays as it was.
 
 The edges work without the menu, too: the left button pulls them to another size (at a corner, both ways), the right
-button moves the window. Super + Up fills the screen, and all other [keys](#changing-between-windows) are the same.
+button moves the window. Super + F fills the screen, and all other [keys](#changing-between-windows) are the same.
 
 There is one title left: a window of a [space](README.md#spaces) or another [machine](README.md#other-machines) has an
 orange edge with its name, so that it can't be taken for something else.
@@ -666,6 +682,7 @@ Python, `fonts.get("serif").widths(text, 190)` says where each letter begins.
 | `act: Run or open` | for a `page`: the middle button, and Ctrl and a click, come to the program as `act`, not to the plumber; so does this line, the first one in the right button's menu |
 | `picture_menu: Copy\|Save` | the same for the pictures in a `drawing`. After a choice there that begins with "Copy", the program may put one PNG, JPEG or GIF on the clipboard: as the file `copied` in the folder of the part, within 20 seconds |
 | `title`, `resizable: no`, `minimized: yes`, `maximized: yes` | only for windows; `width` and `height` stay as they were before, and `inside: 1022 717` is the size it has while it fills the screen |
+| `desktop: 3` | only for windows: the [desktop](#ten-desktops) it is on; without it, the first |
 | `place: center` | only for windows: in the middle, if there is no `x` and `y` |
 | `file: /home/documents/a.txt` | only for windows: the file it shows. The plumber goes to this window instead of opening the file again, and names in it belong to that folder |
 | `focus: name` | only for windows: the part that has the keyboard |

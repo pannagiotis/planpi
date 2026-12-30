@@ -153,7 +153,7 @@ def graphical_editor(vm, m, contents, until, start):
 
 
 def shortcuts(vm, m, contents, until, start):
-    """Alt+Tab, Super+D and minimizing."""
+    """Alt+Tab, Super+Shift+D and minimizing."""
     def order():
         """The names of all windows that aren't minimized."""
         time.sleep(0.4)
@@ -183,13 +183,13 @@ def shortcuts(vm, m, contents, until, start):
     vm.prompt()
     check("shortcuts: without changing the layout", "* us" in vm.run("layout"))
 
-    vm.keys("meta_l-d")
-    check("shortcuts: Super+D minimizes everything", order() == "", order())
+    vm.keys("meta_l-shift-d")
+    check("shortcuts: Super+Shift+D minimizes everything", order() == "", order())
     pixel = m.pixels()[2]
     check("shortcuts: only the background is left", pixel(500, 500) != 0x101418 and pixel(500, 500) == pixel(5, 500), hex(pixel(500, 500)))
     vm.keys("a", "b", "ret")                                      # no window gets these
-    vm.keys("alt-shift", "meta_l-d", "alt-shift")                 # with the Greek layout
-    check("shortcuts: Super+D again brings them back", order() == "Calculator Files Terminal", order())
+    vm.keys("alt-shift", "meta_l-shift-d", "alt-shift")                 # with the Greek layout
+    check("shortcuts: Super+Shift+D again brings them back", order() == "Calculator Files Terminal", order())
     vm.keys("shift-3", "ret")
     check("shortcuts: in the same order", "#\r\n" in vm.prompt())
     m.click(20 + 230, 52)
@@ -226,12 +226,12 @@ def shortcuts(vm, m, contents, until, start):
     check("maximize: a double click on the title", large() == [True, True, True])
     m.click(150, 38, 2)
     check("maximize: and back", large() == [False, False, True])
-    vm.keys("meta_l-up")
-    check("maximize: Super+Up", large() == [True, True, True])
-    vm.keys("meta_l-down")
-    check("maximize: Super+Down", large() == [False, False, True])
-    vm.keys("meta_l-down")
-    check("maximize: Super+Down once more minimizes", "Full" not in order().split(), order())
+    vm.keys("meta_l-f")
+    check("maximize: Super+F", large() == [True, True, True])
+    vm.keys("meta_l-f")
+    check("maximize: Super+F again", large() == [False, False, True])
+    vm.keys("meta_l-h")
+    check("maximize: Super+H minimizes", "Full" not in order().split(), order())
     vm.run("rm -r /windows/Full")
     menu = lambda: (time.sleep(0.5), m.pixels()[2](3, 60) == 0x2A3340)[1]
     check("menu: closed", not menu())

@@ -106,8 +106,8 @@ enum { KEY_UP = 0x200000, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_HOME, KEY_END, KEY_
        KEY_RESIZED,                          /* no key: the window has another size, for a program that moves the cursor */
        KEY_SHIFT = 0x400000, KEY_CTRL = 0x800000,
        /* Only for the owner of the screen: Ctrl with H, I, J or M, which are Backspace, Tab
-        * and Enter for others, Alt+F4, Alt+Tab, KEY_ALT alone when Alt is let go after
-        * it, Super with a letter, up or down, and KEY_SUPER alone. */
+        * and Enter for others, Alt+F4, Alt+Tab (also for Super+Tab), KEY_ALT alone when Alt
+        * or Super is let go after it, Super with a letter, digit or arrow, and KEY_SUPER alone. */
        KEY_ALT = 0x1000000, KEY_SUPER = 0x2000000 };
 #define MAX_STAGES 8
 extern volatile int lent;                    /* pid that is about to get the keyboard */

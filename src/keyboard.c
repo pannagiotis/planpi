@@ -224,7 +224,7 @@ static uint32_t latin(const struct layout *l, uint8_t key) {    /* the letter a 
 
 static void keyboard_irq(void) {
     static bool alt, altgr, super, caps, num = true, extended;
-    static bool switching;                      /* Alt+Tab was pressed, and Alt is still down */
+    static enum { NOT, BY_ALT, BY_SUPER } switching;    /* Alt+Tab or Super+Tab was pressed, and Alt or Super is still down */
     static bool super_alone;                    /* no other key since it went down */
     static bool chord;                          /* only the keys for switching have been pressed */
     uint8_t code = inb(0x60);
@@ -248,11 +248,15 @@ static void keyboard_irq(void) {
         else if (super_alone && screen_owner) screen_key(KEY_SUPER);
         super = down;
         chord = false;
+        if (!down && switching == BY_SUPER) {
+            switching = NOT;
+            if (screen_owner) screen_key(KEY_ALT);
+        }
         return;
     }
     if (down) super_alone = false;
-    if (switching && !alt) {
-        switching = false;
+    if (switching == BY_ALT && !alt) {
+        switching = NOT;
         if (screen_owner) screen_key(KEY_ALT);
     }
     if (modifier) {
@@ -275,14 +279,23 @@ static void keyboard_irq(void) {
 
     uint32_t mods = keyboard_mods();
     if (super) {
-        uint32_t c = ext && key == 0x48 ? KEY_UP : ext && key == 0x50 ? KEY_DOWN : ext || key >= KEYS ? 0 : latin(l, key);
-        if (c && screen_owner) screen_key(KEY_SUPER | c);
+        if (!screen_owner) return;
+        if (key == 0x0F) {
+            switching = BY_SUPER;
+            screen_key(KEY_ALT | (mods & KEY_SHIFT) | '\t');
+        } else if (key == 0x01 && switching) screen_key(27);
+        else {
+            uint32_t c = ext ? key == 0x48 ? KEY_UP : key == 0x50 ? KEY_DOWN : key == 0x4B ? KEY_LEFT : key == 0x4D ? KEY_RIGHT : 0
+                : key >= 0x02 && key <= 0x0B ? (uint32_t)"1234567890"[key - 0x02]       /* also where these keys give other characters */
+                : key < KEYS ? latin(l, key) : 0;
+            if (c) screen_key(KEY_SUPER | (mods & KEY_SHIFT) | c);
+        }
         return;
     }
     if (alt && key == 0x3E && screen_owner) { screen_key(KEY_ALT | (KEY_F1 + 3)); return; }
     if (((key >= 0x3B && key <= 0x44) || key == 0x57) && !ext) { typed((key == 0x57 ? KEY_F11 : KEY_F1 + key - 0x3B) | mods); return; }
     if (alt && key == 0x0F && screen_owner) {
-        switching = true;
+        switching = BY_ALT;
         screen_key(KEY_ALT | (mods & KEY_SHIFT) | '\t');
         return;
     }

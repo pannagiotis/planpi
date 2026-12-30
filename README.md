@@ -96,7 +96,7 @@ It can't keep tables, headers and notes, and asks before saving would remove the
 
 ### And also
 
-- two environments: a desktop, and one after Plan 9's rio
+- two environments: a desktop, and one after Plan 9's rio; both with [ten virtual desktops](WINDOWS.md#ten-desktops) and keys for all windows
 - mail, files, paint, calendar, and Plan 9's acme and plumber
 - limits for each program: which files it may see and change, and whether it may use the network
 - ssh, scp, sftp and an FTP server

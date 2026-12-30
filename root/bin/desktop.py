@@ -13,7 +13,7 @@ import _screen as screen
 import fonts
 import plumbing
 import settings
-from window import ROOT, parse, change
+from window import ROOT, parse, change, read
 
 RIO = False                 # which environment this is; enter() changes these four
 BAR = 26                    # height of the bar at the top
@@ -31,6 +31,9 @@ ACCENT = 0x2F6FD0           # these two change with /home/settings/general
 WALLPAPER = 0x2C4A6E, 0x16202E
 FOCUSABLE = "field", "list", "terminal", "page", "drawing"
 WIDTH = HEIGHT = 0           # of the screen
+DESKTOPS = 10                # virtual ones: a window is on one of them
+HERE = 1                     # the one that is shown
+HERE_FILE = ROOT + "/.desktop"      # its number: writing another one there goes to it
 CONSOLE_W, CONSOLE_H = planpi.WIDTH * 8, planpi.HEIGHT * 16      # of the terminal, at first
 CELL_W, CELL_H = 8, 16
 
@@ -738,16 +741,24 @@ class Window(Node):
         self.closing = False
         self.new = True                         # nobody has looked yet where it was started
         self.minimized = self.maximized = False
+        self.desktop = HERE                     # until the file says another
         self.front = None                       # the property that it last came to the front for
         self.top = TITLE                        # height of what is above the inside
 
+    @property
+    def hidden(self):
+        return self.minimized or self.desktop != HERE
+
     def holds(self, x, y):
         """Whether a place on the screen is in the window, if nothing covers it."""
-        return not self.minimized and self.x <= x < self.x + self.width + 2 * EDGE and self.y <= y < self.y + self.top + self.height + EDGE
+        return not self.hidden and self.x <= x < self.x + self.width + 2 * EDGE and self.y <= y < self.y + self.top + self.height + EDGE
 
     def arrange(self):
         self.top = GRIP if RIO and self.foreign() else TITLE
         self.minimized = self.get("minimized") == "yes"
+        desktop = number(self.get("desktop"), 0)
+        if 1 <= desktop <= DESKTOPS:
+            self.desktop = desktop
         self.maximized = self.get("maximized") == "yes" and self.resizable()
         w, h = number(self.get("width"), 0), number(self.get("height"), 0)
         if w <= 0 or h <= 0:                    # as large as what is in it
@@ -916,6 +927,83 @@ class Start:
         start(self.path)
 
 
+class Launcher:
+    """Super+D: type a part of a program's name, and Enter starts it."""
+    WIDTH, ROWS = 420, 12
+
+    def __init__(self, items):
+        """items: [(label, action)]"""
+        self.items, self.typed, self.at = items, "", 0
+        self.latin = self.other_alphabet()
+        self.found = items
+
+    def other_alphabet(self):
+        """{letter: the one on the same key of the us layout}: the names of programs are in Latin letters."""
+        def plain(name):
+            with open("/lib/keyboards/" + name) as f:
+                return "\n".join(f.read().split("plain:\n")[1].split("\n")[:4])
+        try:
+            return dict(zip(plain(planpi.layout()), plain("us")))
+        except (OSError, IndexError, UnicodeError):
+            return {}
+
+    def area(self):
+        x = (WIDTH - self.WIDTH) // 2
+        y = max(BAR, HEIGHT // 6)
+        return x, y, x + self.WIDTH, y + 48 + self.ROWS * 24
+
+    def look(self):
+        wanted = {self.typed.lower().strip(), "".join(self.latin.get(c, c) for c in self.typed.lower()).strip()}
+        def order(label):
+            """0: begins with it, 1: a word does, 2: it is somewhere, None: nowhere."""
+            label = label.lower()
+            return min((0 if label.startswith(t) else 1 if " " + t in label else 2 for t in wanted if t in label), default=None)
+        ranked = [(order(label), i) for i, (label, _) in enumerate(self.items)]
+        self.found = [self.items[i] for rank, i in sorted(r for r in ranked if r[0] is not None)]
+        self.at = 0
+
+    def first(self):
+        return max(0, self.at - self.ROWS + 1)
+
+    def item_at(self, x, y):
+        """The item under the pointer, or None."""
+        x0, y0, x1, _ = self.area()
+        at = self.first() + (y - y0 - 42) // 24
+        return at if x0 <= x < x1 and y >= y0 + 42 and at < min(len(self.found), self.first() + self.ROWS) else None
+
+    def draw(self):
+        x0, y0, x1, y1 = self.area()
+        screen.fill(x0, y0, x1 - x0, y1 - y0, 0x2A3340)
+        frame(x0, y0, x1 - x0, y1 - y0, 0x8A93A0)
+        screen.fill(x0 + 8, y0 + 8, x1 - x0 - 16, 28, 0xFFFFFF)
+        shown = self.typed[-46:]
+        screen.text(x0 + 14, y0 + 14, shown or "Open an application: type its name", 0x202428 if shown else 0x8A93A0)
+        screen.fill(x0 + 14 + len(shown) * 8, y0 + 12, 2, 20, 0x202428)
+        first = self.first()
+        for i, (label, _) in enumerate(self.found[first:first + self.ROWS]):
+            y = y0 + 42 + i * 24
+            if first + i == self.at:
+                screen.fill(x0 + 8, y, x1 - x0 - 16, 24, ACCENT)
+            screen.text(x0 + 14, y + 4, fit(label, 48), 0xFFFFFF)
+        if not self.found:
+            screen.text(x0 + 14, y0 + 46, "No application has this in its name", 0x98A2B0)
+
+    def key(self, k):
+        """Returns True to start what is marked, False to close."""
+        if k == 27:
+            return False
+        if k in (10, 13):
+            return True if self.found else None
+        if k in (planpi.UP, planpi.DOWN, 9, 9 | planpi.SHIFT) and self.found:
+            self.at = (self.at + (1 if k in (planpi.DOWN, 9) else -1)) % len(self.found)
+        elif k == 8:
+            self.typed = self.typed[:-1]
+            self.look()
+        elif printable(k) and len(self.typed) < 60:
+            self.typed += chr(k)
+            self.look()
+
+
 class Question:
     """Something is to be done as the administrator: asks for the password. No window, and no file: other programs can
     neither read what is typed here, nor click here. The kernel says what it is about, and compares the password."""
@@ -1016,7 +1104,12 @@ class Desktop:
         self.windows = []                       # minimized ones first; the last one is on top
         self.shown_active = None                # the active window when the screen was last drawn
         self.hosts = {}                         # window: the terminal in whose place it is; that one isn't in the list
-        self.put_away = []                      # names of the windows that Super+D minimized
+        self.put_away = {}                      # desktop: names of the windows that "Show desktop" minimized there
+        self.looked = False                     # the windows that were there at the start are known
+        self.seen_here = -1
+        self.placing = None                     # Super+R, Super+M: [Resize or Move, window, (x, y, width, height), where the mouse was, whether it filled the screen]
+        self.launcher = None                    # Super+D
+        self.boxes = []                         # the numbers in the bar: (x0, x1, desktop)
         self.switch = None                      # during Alt+Tab: (windows, number of the chosen one)
         self.damaged = []
         self.menus = []                         # the open ones: each belongs to an item of the one before
@@ -1040,6 +1133,7 @@ class Desktop:
         self.tabs = []
         self.seen_settings = -1
         self.picture = self.hanging = None      # wallpaper: a PPM file, or what screen.wallpaper() has
+        self.first_desktop()
         self.read_settings()
 
     def read_settings(self):
@@ -1050,7 +1144,7 @@ class Desktop:
         self.seen_settings = seen
         chosen = settings.load()
         if enter(chosen.get("environment")):
-            self.grab = self.switch = self.mode = None
+            self.stop()
             self.menus = []
             for w in self.windows:              # their programs go on; those that fill the screen are told their new size
                 w.changed = True
@@ -1094,7 +1188,7 @@ class Desktop:
             if WIDTH:
                 return
             WIDTH, HEIGHT = screen.open()
-        self.grab = self.switch = self.mode = None
+        self.stop()
         self.menus = []
         self.damaged = []
         for win in self.windows:                # none may be out of reach now
@@ -1122,15 +1216,15 @@ class Desktop:
 
     def active(self):
         """The window that gets the keys, or None."""
-        return self.windows[-1] if self.windows and not self.windows[-1].minimized else None
+        return self.windows[-1] if self.windows and not self.windows[-1].hidden else None
 
     def damage_window(self, w):
-        if not w.minimized:
+        if not w.hidden:
             self.damage(*w.outer())
 
     def damage_part(self, part, area=None):
         w = part.window
-        if w.minimized:
+        if w.hidden:
             return
         a = area or part.area
         inside = overlap(a, (0, 0, w.width, w.height))
@@ -1165,10 +1259,14 @@ class Desktop:
                 step = self.count % 10
                 self.count += 1
                 w = Window(name, (40 + step * 34, 56 + step * 30))
+                if not self.looked:             # no number in its file: the first
+                    w.desktop = 1
                 self.windows.append(w)
                 self.damage_bar()
         for w in self.windows[:]:
             if w.load():
+                if w.properties and w.desktop != 1 and not w.get("desktop"):
+                    w.write(desktop=w.desktop)
                 if w.new and w.properties and w.pid():      # not before its program has said what it wants
                     w.new = False
                     place = self.wanted.pop(w.pid(), None)
@@ -1176,6 +1274,8 @@ class Desktop:
                         self.put(w, *place)
                     else:
                         self.open_inside(w)
+                if not self.looked:
+                    w.front = w.get("front")    # that was before F12
                 if w.get("front") != w.front:
                     w.front = w.get("front")
                     if w.front and w in self.windows and not self.grab:
@@ -1183,7 +1283,13 @@ class Desktop:
                 self.rearrange(w)
             if "save as" in w.there and "save as" not in (c.name for c in w.children):
                 self.save_for(w)
-        self.windows.sort(key=lambda w: not w.minimized)
+        self.looked = True
+        self.order()
+        if self.placing and (self.placing[1] not in self.windows or self.placing[1].hidden):
+            self.end_place(False)
+
+    def order(self):
+        self.windows.sort(key=lambda w: not w.hidden)
 
     def open_inside(self, w):
         """The window of a program that was started in a term9 takes the place of that one until it is closed."""
@@ -1208,7 +1314,8 @@ class Desktop:
         new = {"x": old.get("x", old.x), "y": old.get("y", old.y)}
         if w.resizable() and old.resizable():
             new.update({name: old.get(name) for name in ("width", "height", "maximized", "inside")})
-        w.write(minimized=old.get("minimized"), **new)
+        w.desktop = old.desktop
+        w.write(minimized=old.get("minimized"), desktop=old.desktop if old.desktop != 1 else None, **new)
         self.rearrange(w)
         self.damage_window(w)
         self.damage_bar()
@@ -1217,7 +1324,7 @@ class Desktop:
 
     def rearrange(self, w):
         """Damages only the parts of a window that look different now."""
-        before = (0, 0, 0, 0) if w.minimized else w.outer()
+        before = (0, 0, 0, 0) if w.hidden else w.outer()
         areas = [(p, p.area) for p in w.all()]
         w.arrange()
         if w.name == "Terminal":
@@ -1231,7 +1338,7 @@ class Desktop:
             w.write(width=min(w.width, most[0]), height=min(w.height, most[1]), x=max(0, min(w.x, WIDTH - 2 * EDGE - w.width)), y=max(BAR, min(w.y, HEIGHT - w.top - EDGE - w.height)))
             w.arrange()
             w.tell(f"resize {w.width} {w.height}")
-        if w.changed or not w.minimized and w.outer() != before:
+        if w.changed or not w.hidden and w.outer() != before:
             self.damage(*before)
             self.damage_window(w)
             self.damage_bar()
@@ -1264,7 +1371,7 @@ class Desktop:
                     self.damage_window(w)
             self.shown_active = active
             self.damage_bar()
-        windows = [w for w in self.windows if not w.minimized]
+        windows = [w for w in self.windows if not w.hidden]
         for area in self.damaged:
             covered = 0                         # nothing below a window that hides it all
             for i, w in enumerate(windows):
@@ -1286,11 +1393,12 @@ class Desktop:
             set_clip(area)
             if area[1] < BAR:
                 self.draw_bar()
-            if RIO:
-                self.draw_rio()
+            self.draw_rio()
             self.draw_menu()
             if self.switch:
                 self.draw_switch()
+            if self.launcher:
+                self.launcher.draw()
             if self.question:
                 self.question.draw()
             screen.show(area[0], area[1], area[2] - area[0], area[3] - area[1])
@@ -1303,9 +1411,17 @@ class Desktop:
         screen.text(12, 5, "Plan Π", 0xFFFFFF)
         self.tabs = []
         x = 84
-        windows = sorted(self.windows, key=lambda w: w.name)
+        windows = sorted((w for w in self.windows if w.desktop == HERE), key=lambda w: w.name)
         layout_x, clock_x = self.bar_places()
-        room = min(150, (layout_x - 94) // max(len(windows), 1))
+        self.boxes, right = [], layout_x - 6    # the desktops that have windows, and this one
+        for n in sorted(self.used(), reverse=True):
+            width = 16 + 8 * (n > 9)
+            right -= width
+            screen.fill(right, 3, width, BAR - 6, ACCENT if n == HERE else 0x38424F)
+            screen.text(right + 4, 5, str(n), 0xFFFFFF)
+            self.boxes.append((right, right + width, n))
+            right -= 2
+        room = min(150, (right - 88) // max(len(windows), 1))
         for w in windows:
             title = w.title()[:max((room - 20) // 8, 0)]
             width = len(title) * 8 + 16
@@ -1334,6 +1450,9 @@ class Desktop:
     def open_calendar(self):
         for w in self.windows:
             if w.name == "Calendar":
+                if w.desktop != HERE:
+                    self.send(w, HERE)
+                    return self.focus(w)
                 return self.close(w) if w is self.active() else self.focus(w)
         start("/apps/calendar.py", str(WIDTH), str(BAR + 6))
 
@@ -1561,7 +1680,7 @@ class Desktop:
 
     def plumb(self, x, y, everywhere):
         """A click that opens. Returns whether it did. everywhere: also where such a click has another meaning."""
-        if y < BAR or self.menus or self.switch or self.mode:
+        if y < BAR or self.menus or self.switch or self.mode or self.placing or self.launcher:
             return False
         for w in reversed(self.windows):
             if w.holds(x, y):
@@ -1595,6 +1714,8 @@ class Desktop:
 
     # ---- the mouse ----
     def focus(self, w):
+        if w.desktop != HERE:
+            self.go(w.desktop)
         if w.minimized:
             self.minimize(w, False)
         if w is not self.windows[-1]:
@@ -1604,7 +1725,7 @@ class Desktop:
     def minimize(self, w, yes=True):
         w.write(minimized="yes" if yes else None)
         self.rearrange(w)
-        self.windows.sort(key=lambda w: not w.minimized)
+        self.order()
         if yes and self.grab and self.grab[1] is w:
             self.grab = None
 
@@ -1617,17 +1738,190 @@ class Desktop:
         w.tell(f"resize {w.width} {w.height}")
 
     def show_desktop(self):
-        """Minimizes all windows; if they are, brings back those that this has minimized."""
-        shown = [w for w in self.windows if not w.minimized]
+        """Minimizes all windows of this desktop; if they are, brings back those that this has minimized."""
+        shown = [w for w in self.windows if not w.hidden]
         if shown:
-            self.put_away = [w.name for w in shown]
+            self.put_away[HERE] = [w.name for w in shown]
             for w in shown:
                 self.minimize(w)
         else:
-            names = {w.name: w for w in self.windows}
-            for name in self.put_away:
+            names = {w.name: w for w in self.windows if w.desktop == HERE}
+            for name in self.put_away.get(HERE, ()):
                 if name in names:
                     self.focus(names[name])
+
+    # ---- virtual desktops ----
+    def first_desktop(self):
+        """After F12, or if this program was stopped: the desktop as it was; but the first one if nothing is left there."""
+        global HERE
+        HERE = 1
+        try:
+            with open(HERE_FILE) as f:
+                n = number(f.read(20).strip(), 1)
+            for name in os.listdir(ROOT):
+                if name[0] != "." and parse(read(f"{ROOT}/{name}") or "")[0].get("desktop") == str(n) and 1 <= n <= DESKTOPS:
+                    HERE = n
+            if n != HERE:
+                with open(HERE_FILE, "w") as f:
+                    f.write(f"{HERE}\n")
+        except (OSError, UnicodeError):
+            pass
+        self.seen_here = planpi.changes(HERE_FILE)
+
+    def look_desktop(self):
+        """Another number in the file."""
+        seen = planpi.changes(HERE_FILE)
+        if seen == self.seen_here:
+            return
+        self.seen_here = seen
+        try:
+            with open(HERE_FILE) as f:
+                n = number(f.read(20).strip(), 0)
+        except (OSError, UnicodeError):
+            return
+        if 1 <= n <= DESKTOPS:
+            self.go(n)
+
+    def used(self):
+        """The numbers of the desktops that have windows, and of this one."""
+        return {w.desktop for w in self.windows} | {HERE}
+
+    def go(self, n):
+        """Shows another desktop."""
+        global HERE
+        if n == HERE:
+            return
+        self.stop()
+        if self.menus:
+            self.close_menu()
+        HERE = n
+        self.order()
+        self.damage(0, 0, WIDTH, HEIGHT)
+        try:
+            with open(HERE_FILE, "w") as f:
+                f.write(f"{n}\n")
+        except OSError:
+            pass                                # no room: then only this program knows
+        self.seen_here = planpi.changes(HERE_FILE)
+        if RIO:                                 # the desktop has the number in its bar
+            self.say(f"Desktop {n}", 1.5)
+
+    def send(self, w, n):
+        """Moves a window to another desktop; this one stays."""
+        if w.desktop == n:
+            return
+        if self.grab and self.grab[1] is w:
+            self.grab = None
+            self.show_outline(None)
+        self.damage_window(w)
+        w.desktop = n
+        w.write(desktop=n if n != 1 else None)
+        self.rearrange(w)
+        self.damage_window(w)
+        self.damage_bar()
+        self.order()
+        if RIO and w.hidden:
+            self.say(f"{fit(w.title(), 40)}: now on desktop {n}", 1.5)
+
+    def go_beside(self, k):
+        """Super and an arrow: the nearest window in that direction; behind the last one, from the other side again."""
+        w = self.active()
+        others = [o for o in self.windows if not o.hidden and o is not w]
+        if not others:
+            return
+        if not w:
+            return self.focus(others[-1])
+        def places(o):
+            """How far it is in that direction, and how far beside it."""
+            x, y = 2 * (o.x - w.x) + o.width - w.width, 2 * (o.y - w.y) + o.height - w.height
+            return {planpi.LEFT: (-x, abs(y)), planpi.RIGHT: (x, abs(y)), planpi.UP: (-y, abs(x)), planpi.DOWN: (y, abs(x))}[k]
+        ahead = [o for o in others if places(o)[0] > 0]
+        if ahead:
+            self.focus(min(ahead, key=lambda o: places(o)[0] + 2 * places(o)[1]))
+        else:                                   # of those at the same place the lowest, so that all have their turn
+            self.focus(min(others, key=lambda o: places(o)[0]))
+
+    def stop(self):
+        """Ends whatever waits for the mouse or the keyboard."""
+        if self.placing:
+            self.end_place(False)
+        if self.launcher:
+            self.close_launcher()
+        self.grab = self.switch = self.mode = None
+
+    # ---- Super+D: open an application ----
+    def open_launcher(self):
+        def flat(items, front=""):
+            for label, action in items:
+                if isinstance(action, list):
+                    yield from flat(action, front + label + ": ")
+                else:
+                    yield front + label, action
+        items = list(flat(self.programs("/apps"))) + [("Terminal", self.open_terminal)]
+        self.stop()
+        self.launcher = Launcher(sorted(items, key=lambda i: i[0].lower()))
+        self.damage(*self.launcher.area())
+
+    def close_launcher(self, action=None):
+        self.damage(*self.launcher.area())
+        self.launcher = None
+        if action:
+            action()
+
+    def launcher_key(self, k):
+        self.damage(*self.launcher.area())
+        what = self.launcher.key(k)
+        if what is not None:
+            self.close_launcher(self.launcher.found[self.launcher.at][1] if what else None)
+
+    # ---- Super+R and Super+M: another size or place, with the arrows or the mouse ----
+    def place(self, what):
+        w = self.active()
+        if not w:
+            return
+        if what == "Resize" and not w.resizable():
+            return self.say("This window can't have another size", 3)
+        self.stop()
+        filled = w.maximized
+        self.maximize(w, False)
+        self.placing = [what, w, (w.x, w.y, w.width, w.height), self.mouse, filled]
+        self.say(f"{what}: the arrows (with Shift: a little) or the mouse; Enter or a click: done; Esc: as it was")
+        self.place_by(0, 0)
+
+    def place_by(self, dx, dy):
+        what, w, (x, y, width, height) = self.placing[:3]
+        if what == "Move":
+            x, y = max(40 - width, min(x + dx, WIDTH - 40)), max(BAR, min(y + dy, HEIGHT - GRIP))
+        else:
+            most = whole(w.top)
+            width, height = max(60, min(width + dx, most[0])), max(20, min(height + dy, most[1]))
+        self.placing[2] = x, y, width, height
+        self.show_outline((x, y, x + width + 2 * EDGE, y + w.top + height + EDGE))
+
+    def place_key(self, k):
+        step = 4 if k & planpi.SHIFT else 24
+        k &= ~(planpi.SHIFT | planpi.CTRL)
+        steps = {planpi.LEFT: (-step, 0), planpi.RIGHT: (step, 0), planpi.UP: (0, -step), planpi.DOWN: (0, step)}
+        if k in steps:
+            self.place_by(*steps[k])
+        elif k in (10, 13, 27):
+            self.end_place(k != 27)
+
+    def end_place(self, done):
+        (what, w, (x, y, width, height), _, filled), self.placing = self.placing, None
+        self.show_outline(None)
+        self.say("")
+        if w not in self.windows:
+            return
+        if done and what == "Resize" and (width, height) != (w.width, w.height):
+            self.put(w, x, y, width, height)
+        elif done and what == "Move" and (x, y) != (w.x, w.y):
+            self.damage_window(w)
+            w.write(x=x, y=y)
+            self.rearrange(w)
+            self.damage_window(w)
+        elif not done and filled:
+            self.maximize(w, True)
 
     # ---- Alt+Tab ----
     def switch_key(self, k):
@@ -1642,7 +1936,7 @@ class Desktop:
         if self.switch:
             windows, at = self.switch
         else:
-            windows = [w for w in reversed(self.windows) if not w.minimized] + [w for w in reversed(self.windows) if w.minimized]
+            windows = [w for w in reversed(self.windows) if not w.hidden] + [w for w in reversed(self.windows) if w.minimized and w.desktop == HERE]
             at = 0 if self.active() or k & planpi.SHIFT else -1
         if windows:
             self.switch = windows, (at + (-1 if k & planpi.SHIFT else 1)) % len(windows)
@@ -1790,7 +2084,7 @@ class Desktop:
     def point(self):
         """The pointer is a hand over what can be clicked on in a drawing, and in rio a target where it waits for a window, a cross where one draws, and a box while one moves."""
         hand, (x, y) = 0, self.mouse
-        if self.outline and not (self.grab and self.grab[0] in ("move", "side")):
+        if self.outline and not self.placing and not (self.grab and self.grab[0] in ("move", "side")):
             self.show_outline(None)             # the window has gone meanwhile
         if self.mode:
             hand = 2 if self.mode[0] == "New" or self.mode[1] in self.windows and self.mode[0] == "Resize" or self.grab else 3
@@ -1832,7 +2126,7 @@ class Desktop:
         self.question = Question(*now) if now else None
         if now:
             self.close_menu()
-            self.grab = self.switch = self.mode = None
+            self.stop()
         self.damage(0, 0, WIDTH, HEIGHT)
 
     def reply(self, yes):
@@ -1864,6 +2158,11 @@ class Desktop:
     def press(self, x, y, mods=0, right=False):
         if self.switch:
             self.end_switch()
+        if self.placing:
+            return self.end_place(not right)
+        if self.launcher:
+            at = self.launcher.item_at(x, y)
+            return self.close_launcher(self.launcher.found[at][1] if at is not None else None)
         if self.menus:
             under = self.menu_under(x, y)
             action = under[0].items[under[1]][1] if under and under[1] >= 0 else None
@@ -1881,6 +2180,9 @@ class Desktop:
             if x < 72:
                 self.open_menu()
             layout_x, clock_x = self.bar_places()
+            for x0, x1, n in self.boxes:
+                if x0 <= x < x1:
+                    return self.go(n)
             if x >= clock_x - 6:
                 self.open_calendar()
             elif x >= layout_x:
@@ -2051,6 +2353,15 @@ class Desktop:
         w.tell(f"select {row} {inner_name(part)}")
 
     def move(self, x, y):
+        if self.placing:
+            (x0, y0), self.placing[3] = self.placing[3], (x, y)
+            return self.place_by(x - x0, y - y0)
+        if self.launcher:
+            at = self.launcher.item_at(x, y)
+            if at is not None and at != self.launcher.at:
+                self.launcher.at = at
+                self.damage(*self.launcher.area())
+            return
         if self.menus:
             under = self.menu_under(x, y)
             if under and under[0].at != under[1] and (under[1] >= 0 or under[0] is self.menus[-1]):
@@ -2240,10 +2551,11 @@ class Desktop:
 
     def show_outline(self, area):
         """As in Plan 9, only a red edge follows the mouse; the window comes when the button is up. None: no longer."""
+        thick = max(EDGE, 3)
         for a in self.outline, area:
             if a:
                 x0, y0, x1, y1 = a
-                for strip in (x0, y0, x1, y0 + EDGE), (x0, y1 - EDGE, x1, y1), (x0, y0 + EDGE, x0 + EDGE, y1 - EDGE), (x1 - EDGE, y0 + EDGE, x1, y1 - EDGE):
+                for strip in (x0, y0, x1, y0 + thick), (x0, y1 - thick, x1, y1), (x0, y0 + thick, x0 + thick, y1 - thick), (x1 - thick, y0 + thick, x1, y1 - thick):
                     self.damage(*strip)
         self.outline = area
 
@@ -2254,7 +2566,7 @@ class Desktop:
             screen.fill(x0, y0, x1 - x0, y1 - y0, 0xEEEEEE)     # hides what is under it
         if area:
             x0, y0, x1, y1 = area
-            for i in range(min(EDGE, (x1 - x0 + 1) // 2, (y1 - y0 + 1) // 2)):
+            for i in range(min(max(EDGE, 3), (x1 - x0 + 1) // 2, (y1 - y0 + 1) // 2)):
                 frame(x0 + i, y0 + i, x1 - x0 - 2 * i, y1 - y0 - 2 * i, 0xDD0000)
         if self.hint:
             x0, y0, x1, y1 = self.hint_area()
@@ -2265,17 +2577,22 @@ class Desktop:
         """w: the window whose edge was clicked, or None."""
         items = [("New", lambda: self.rio_mode("New"))]
         items += [(what, lambda what=what: self.rio_mode(what, w)) for what in ("Resize", "Move", "Delete", "Hide")]
-        for hidden in sorted((h for h in self.windows if h.minimized), key=lambda h: h.title())[:20]:
+        for hidden in sorted((h for h in self.windows if h.minimized and h.desktop == HERE), key=lambda h: h.title())[:20]:
             items.append((fit(hidden.title(), 30), lambda hidden=hidden: hidden in self.windows and self.focus(hidden)))
         names = planpi.layouts()
         items += [("Programs", self.programs("/apps")), ("More", [
             (self.clock, self.open_calendar),
+            (f"Desktop {HERE}", [(self.about(n), lambda n=n: self.go(n)) for n in range(1, DESKTOPS + 1)]),
             ("Keyboard: " + planpi.layout(), lambda: planpi.layout(names[(names.index(planpi.layout()) + 1) % len(names)])),
             ("General settings", lambda: start("/apps/Settings/general_settings.py")),
             ("Terminal", self.open_terminal),
             ("Change to the desktop", lambda: settings.change("environment", "desktop")),
             ("Text screen (F12)", leave)]), ("Power off", self.power_off)]
         self.show_menu(items, x, y)
+
+    def about(self, n):
+        """A line of the menu for a desktop: its number, and what is there."""
+        return fit(f"{n:2}  " + ", ".join(sorted(w.title() for w in self.windows if w.desktop == n)), 40)
 
     def rio_mode(self, what, w=None):
         """After a choice in the menu: does it, or waits for the mouse."""
@@ -2400,12 +2717,29 @@ class Desktop:
     def key(self, k):
         if self.mode and k == 27:
             return self.end_mode()
+        if self.placing and not k & planpi.SUPER:
+            return self.place_key(k)
+        if self.launcher and not k & (planpi.SUPER | planpi.ALT):
+            return self.launcher_key(k)
         if k == planpi.ALT | (planpi.F1 + 3):     # Alt+F4
             if self.active():
                 self.close(self.active())
             return
         if k & planpi.SUPER:
-            k &= ~planpi.SUPER
+            shift, k = k & planpi.SHIFT, k & ~(planpi.SUPER | planpi.SHIFT)
+            arrow = k in (planpi.LEFT, planpi.RIGHT, planpi.UP, planpi.DOWN)
+            if self.placing:
+                if arrow:
+                    self.place_key(k | shift)
+                if arrow or k in (ord("r"), ord("m")):  # still held down
+                    return
+                self.end_place(True)
+            if self.launcher:
+                if k == ord("d") and not shift:
+                    return
+                self.close_launcher()
+                if k == 0:
+                    return
             if self.switch:
                 self.end_switch()
             if self.menus:
@@ -2413,15 +2747,24 @@ class Desktop:
             elif k == 0:                        # Super alone
                 self.open_menu()
             w = self.active()
-            if k == ord("d"):
-                self.show_desktop()
-            elif k == planpi.UP and w:
-                self.maximize(w, True)
-            elif k == planpi.DOWN and w:
-                if w.maximized:
-                    self.maximize(w, False)
-                else:
-                    self.minimize(w)
+            if ord("0") <= k <= ord("9"):
+                n = (k - ord("0")) or 10
+                if not shift:
+                    self.go(n)
+                elif w:
+                    self.send(w, n)
+            elif k == ord("d"):
+                self.show_desktop() if shift else self.open_launcher()
+            elif arrow:
+                self.go_beside(k)
+            elif k == ord("r"):
+                self.place("Resize")
+            elif k == ord("m"):
+                self.place("Move")
+            elif k == ord("f") and w:
+                self.maximize(w)
+            elif k == ord("h") and w:
+                self.minimize(w)
             return
         if self.switch and not k & planpi.ALT:
             self.end_switch()
@@ -2567,6 +2910,7 @@ class Desktop:
         while True:
             seen = planpi.changes(ROOT)
             self.update()
+            self.look_desktop()
             self.read_settings()
             self.show_clock()
             self.look_question()

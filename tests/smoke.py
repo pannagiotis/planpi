@@ -638,6 +638,8 @@ def main(kernel):
     term9(kernel)
     from rio import rio
     rio(kernel)
+    from desktops import desktops
+    desktops(kernel)
     from faces import faces
     faces(kernel)
     from mail import mail

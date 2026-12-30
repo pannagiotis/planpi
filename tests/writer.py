@@ -54,13 +54,13 @@ def use(vm):
     until(lambda: m.pixels()[0] == 1280)
     width, height, _ = m.pixels()
     check("screen: another size, from a menu", (width, height) == (1280, 720) and "screen: 1280x720" in text("/home/settings/general"), (width, height))
-    vm.keys("meta_l-up")                            # Settings can't be maximized
+    vm.keys("meta_l-f")                            # Settings can't be maximized
     vm.keys("alt-f4")
     check("desktop: Alt+F4", until(lambda: "settings" not in vm.run("ls /windows")))
     vm.run("/apps/editor.py /home/settings/general &")
     until(lambda: "Editor" in vm.run("ls /windows"))
     time.sleep(1)
-    vm.keys("meta_l-up")
+    vm.keys("meta_l-f")
     check("screen: a window as large as it", until(lambda: "inside: 1278 669" in text("/windows/Editor/contents")), text("/windows/Editor/contents"))
     setting("screen", "800x600")
     check("screen: smaller, and the window with it", until(lambda: "inside: 798 549" in text("/windows/Editor/contents")) and m.pixels()[:2] == (800, 600), text("/windows/Editor/contents"))

@@ -229,13 +229,13 @@ def use(vm):
 
     # filling the screen, in both
     m.click(200, 200)
-    m.command("sendkey meta_l-up", 0.5)
-    until("Super and Up", "cat /windows/term9/contents", "inside: 1016 760")
+    m.command("sendkey meta_l-f", 0.5)
+    until("Super and F", "cat /windows/term9/contents", "inside: 1016 760")
     vm.run("python -c \"import settings; settings.change('environment', 'desktop')\"")
     until("the desktop: the same window", "cat /windows/term9/contents", "inside: 1022 717")
     time.sleep(0.5)
     check("rio: the bar is back", pixel(500, 12) != BACK and pixel(500, 12) != EDGE)
-    m.command("sendkey meta_l-down", 0.5)
+    m.command("sendkey meta_l-f", 0.5)
     vm.run("python -c \"import settings; settings.change('environment', 'rio')\"")
     time.sleep(1)
     is_at("nothing has moved", (80, 70, 492, 332))

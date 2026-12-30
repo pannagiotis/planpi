@@ -411,11 +411,11 @@ def in_a_window(vm, port, folder):
     if os.environ.get("SHOTS"):
         m.command(f"screendump {os.environ['SHOTS']}/ssh.ppm")
         time.sleep(1)
-    m.command("sendkey meta_l-up")
+    m.command("sendkey meta_l-f")
     time.sleep(1)
     type("clear; stty size\n")
     until("another size", r"\n(4[0-9] 12[0-9])\n")
-    m.command("sendkey meta_l-down")
+    m.command("sendkey meta_l-f")
     time.sleep(0.5)
     type("clear; seq 200\n")
     until("what has gone", r"scroll: (\d{3}) 24 \d+.*\n200\n")
