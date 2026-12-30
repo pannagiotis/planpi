@@ -1,0 +1,11 @@
+# The FTP server. "ftp on", "ftp allow" and "ftp user" change this for you; README.md says more.
+
+# Who may connect: addresses such as 192.168.1.20, or a whole network such as 192.168.1.0/24.
+# Nobody else can, and with nothing here nobody at all. 10.0.2.2 is the computer that runs QEMU.
+allow:
+port: 21
+# Ports for the files themselves
+passive: 2130-2139
+# For other computers: the address of the computer that runs QEMU, such as 192.168.1.10.
+# Plan Π can't find it out, and some clients need it to get files.
+address:

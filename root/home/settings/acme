@@ -1,0 +1,11 @@
+# The words that acme puts at the top of its window, columns and panes. A click with the middle
+# button, or Ctrl and a click, runs them. Two spaces divide them; write your own, such as
+#   file: Save  Find  Close  python $file  grep -n TODO $file
+# $file is the file of the pane, and $folder its folder.
+
+top: New column  Save all  Help  Exit
+column: New  Close column
+file: Save  Undo  Find  Close
+folder: Reload  Close
+output: Stop  Clear  Close
+columns: 2

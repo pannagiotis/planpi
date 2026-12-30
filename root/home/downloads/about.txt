@@ -1,0 +1,2 @@
+What you save in the browser comes here. The browser can put new files in this folder,
+but not read, change or delete those that are in it.

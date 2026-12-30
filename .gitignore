@@ -1,0 +1,10 @@
+# what make builds
+build/
+__pycache__/
+*.pyc
+
+# Virtual disks: they hold your own files, passwords and keys
+*.img
+
+# old copies
+backup/

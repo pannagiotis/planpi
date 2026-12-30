@@ -1,0 +1,4 @@
+Welcome to Plan Π! Programs are written in Python, and everything is a file.
+Try: help, desktop, python, edit hello.py, tree, guess, ls /lib | less
+Your files are in /home; to change the rest, put sudo in front of the line.
+The file /home/settings/general holds the keyboard layouts, colors and more.

@@ -1,0 +1,25 @@
+# Settings of Plan Π. They take effect when this file is saved.
+# The Settings program changes them too.
+
+# Keyboard layouts, from /lib/keyboards: up to 8, the first one is used at the start.
+keyboard: us gr
+# Keys that change the layout: alt+shift, ctrl+shift, ctrl+space or none
+switch: alt+shift
+
+# What the screen looks like now: desktop, or rio, as in Plan 9 (the right button has its menu)
+environment: desktop
+# Size of the desktop in pixels, such as 800x600, 1280x800 or 1920x1080
+screen: 1024x768
+# Behind the windows: two colors, or the path of a picture (PNG, JPEG, GIF, PPM)
+wallpaper: #2C4A6E #16202E
+accent: #2F6FD0
+# 24 or 12 hours
+clock: 24
+# What comes when the computer starts: rio, desktop or console
+start: rio
+# For so many seconds before that, a key chooses another one: 0 to 60
+wait: 4
+# The FTP server: on or off. "ftp on" also makes what it needs
+ftp: off
+# Windows of programs on other machines, and there: on or off. "Machines" in the menu says which
+machines: off

@@ -1,0 +1,18 @@
+# What all programs may change, also the shell. They can read the rest, and for changes there it takes the
+# administrator: "sudo" in front of a line, or "Run as administrator" in the menus.
+#
+#   write: /home            what is in this folder
+#   read: /home/diary       but not this: nobody but the administrator changes it
+#   hide: /home/secret      programs can't even read this
+#
+# The longest path that fits counts, whatever the order. It takes effect at once. The passwords in /admin are always
+# hidden. A program with a file of its own in /limits is held to that one instead.
+
+write: /home
+# Where files for the FTP server's users are
+write: /ftp/files
+# ssh: the servers it knows, and the keys, which only ssh, far and ssh-keygen can read
+read: /home/ssh/known
+hide: /home/ssh/keys
+# What Plan Π itself needs: windows, what was copied, temporary files, other machines, connections
+write: /windows /clipboard /tmp /far /net

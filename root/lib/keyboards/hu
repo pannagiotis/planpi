@@ -1,0 +1,30 @@
+# Hungarian
+plain:
+0123456789öüó
+qwertzuiopőúű
+asdfghjkléá
+íyxcvbnm,.-
+shift:
+§'"+!%/=()ÖÜÓ
+QWERTZUIOPŐÚŰ
+ASDFGHJKLÉÁ
+ÍYXCVBNM?:_
+altgr:
+¬~ˇ^˘˚˛`˙´˝¨¸
+\|Ä¶ŧ–€Í„”÷×¤
+äđĐ[]ħíłŁ$ß
+<>#&@{}<;>*
+dead:
+¨AÄ ¨EË ¨IÏ ¨OÖ ¨UÜ ¨WẄ ¨YŸ ¨aä ¨eë ¨iï ¨oö ¨uü ¨wẅ ¨yÿ
+´AÁ ´CĆ ´EÉ ´GǴ ´IÍ ´KḰ ´LĹ ´MḾ ´NŃ ´OÓ ´PṔ ´RŔ ´SŚ ´UÚ ´WẂ ´YÝ
+´ZŹ ´aá ´cć ´eé ´gǵ ´ií ´kḱ ´lĺ ´mḿ ´nń ´oó ´pṕ ´rŕ ´sś ´uú ´wẃ
+´yý ´zź
+¸CÇ ¸GĢ ¸KĶ ¸LĻ ¸NŅ ¸RŖ ¸SŞ ¸TŢ ¸cç ¸gģ ¸kķ ¸lļ ¸nņ ¸rŗ ¸sş ¸tţ
+ˇCČ ˇDĎ ˇEĚ ˇLĽ ˇNŇ ˇRŘ ˇSŠ ˇTŤ ˇZŽ ˇcč ˇdď ˇeě ˇlľ ˇnň ˇrř ˇsš
+ˇtť ˇzž
+˘AĂ ˘GĞ ˘UŬ ˘aă ˘gğ ˘uŭ ˘ÁẮ ˘áắ
+˙BḂ ˙CĊ ˙DḊ ˙EĖ ˙FḞ ˙GĠ ˙Iİ ˙MṀ ˙PṖ ˙SṠ ˙TṪ ˙ZŻ ˙bḃ ˙cċ ˙dḋ ˙eė
+˙fḟ ˙gġ ˙iı ˙mṁ ˙pṗ ˙sṡ ˙tṫ ˙zż
+˚AÅ ˚UŮ ˚aå ˚uů
+˛AĄ ˛EĘ ˛IĮ ˛UŲ ˛aą ˛eę ˛iį ˛uų
+˝OŐ ˝UŰ ˝oő ˝uű

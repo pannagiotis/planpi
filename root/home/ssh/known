@@ -1,0 +1,2 @@
+# The servers that ssh has seen, one in a line: name, kind of key, key; as in OpenSSH's known_hosts.
+# Only ssh and the administrator change this file. "ssh -R name" removes a server.

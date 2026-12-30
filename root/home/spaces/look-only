@@ -1,0 +1,3 @@
+# A program in this space sees everything, but can change nothing except its windows.
+/windows: /windows
+everything else: read

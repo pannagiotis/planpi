@@ -1,0 +1,63 @@
+# What opens when you point at a text: with "Open" in the right button's menu, the middle
+# button, or Ctrl and a click. The first rule that fits counts. An empty line ends a rule.
+#
+#   text: a pattern (regular expression) that the text at the pointer must fit.
+#         $0 is all of it, $1 to $9 its parts in brackets
+#   file: what must be the name of a file that exists, such as $1; or "here": the name at the
+#         pointer. $file is its full path. Names are looked for where the text belongs to
+#   folder: the same for a folder
+#   ends: only files whose names end like this         smaller: only files with less bytes
+#   open: the program and what it gets                 show: the line in the menu
+#   window: same       goes to the program's window, if it has one, instead of a new one
+#   from: anywhere     also for texts of limited programs, such as web pages in the browser,
+#                      and of other machines. Without it, such texts can't make use of the rule
+#
+# "plumb TEXT" in the Terminal does it, too, and "plumb --check" looks for mistakes in here.
+
+rule: web address
+text: https?://[^\s<>"'`]*[^\s<>"'`.,;:!?)\]}]
+open: /apps/browser.py $0
+from: anywhere
+
+rule: web address without https
+text: \bwww\.[\w-]+\.[^\s<>"'`]*[\w/]
+open: /apps/browser.py https://$0
+from: anywhere
+
+rule: error in a Python program
+text: File "([^"]+)", line (\d+)
+file: $1
+open: /apps/editor.py $file $2
+show: Open $file, line $2
+
+rule: file and line, as from grep -n
+text: ([^\s"'():,]+):(\d+)
+file: $1
+open: /apps/editor.py $file $2
+show: Open $file, line $2
+
+rule: document
+file: here
+ends: .docx
+open: /apps/writer.py $file
+
+rule: picture
+file: here
+ends: .png .jpg .jpeg .gif .webp .ppm
+open: /apps/pictures.py $file
+
+rule: text
+file: here
+smaller: 1000000
+open: /apps/editor.py $file
+
+rule: folder
+folder: here
+open: /apps/files.py $file
+
+rule: day
+text: \b\d\d\d\d-[01]\d-[0-3]\d\b
+open: /apps/calendar.py $0
+show: Open the calendar at $0
+window: same
+from: anywhere
