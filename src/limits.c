@@ -7,7 +7,7 @@
  *     own: /windows             folders of its own there, with full rights in them
  *     serve: /far             answer for folders of its own there: files of other computers (far.c)
  *     windows: private        other programs can't look into its windows, or type there
- *     memory: 96              MB that it can have, instead of 48; 96 is the most
+ *     memory: 96 25%          MB that it can have, or a part of the RAM, whichever is more. Otherwise 48, or an eighth of the RAM
  *     network: internet       connect to public addresses; "yes": to any, such as those at home
  *
  * A space can have limits as well (spaces.c): then its programs are limited even without such a file,
@@ -22,7 +22,7 @@
  *     read: /home/diary         but not this
  *     hide: /home/secret        this can't even be read
  *
- * What is hidden there stays so for programs with a file of their own, unless that names it.
+ * What is hidden there stays so for programs with a file of their own, unless that names it. /ftp/key always is.
  *
  * The longest path that fits counts. That file has its effect at once, also for programs that run.
  * Only the administrator (admin.c) isn't held to it. */
@@ -31,6 +31,7 @@
 
 enum kind { READS, WRITES, ADDS, OWNS, NETWORK, HIDES, WINDOWS, SERVES, MEMORY, KINDS };
 #define EVERYONE "/limits/everyone"
+#define KEY "/ftp/key"                           /* the FTP server's: hidden whatever that file says, as older ones don't */
 static const char usual[] = "write: /home /windows /clipboard /tmp /far /net\n";     /* if that file is missing */
 #define MAX_RULES 24
 struct limits {
@@ -39,7 +40,7 @@ struct limits {
     bool private;                               /* its windows are only for itself and the desktop */
     bool mistake;                               /* some of it can't be used */
     int network;
-    int memory;                                 /* in MB; 0: as usual */
+    int memory, part;                           /* in MB; percent of the RAM; 0: as usual */
     int count;
     struct { enum kind kind; char path[96]; } rules[MAX_RULES];
 };
@@ -69,8 +70,11 @@ static struct limits *understand(const char *text) {
                 if (!strcmp(word, "private")) l->private = true;
             } else if (kind == MEMORY) {
                 int mb = 0;
+                bool part = word[n - 1] == '%';
+                if (part) word[n - 1] = 0;
                 for (const char *c = word; *c; c++) mb = *c >= '0' && *c <= '9' && mb >= 0 && mb < 1000 ? mb * 10 + *c - '0' : -1;
-                if (mb >= 1 && mb <= (int)((USER_HEAP_END - USER_HEAP) >> 20)) l->memory = mb; else l->mistake = true;
+                if (part) { if (mb >= 1 && mb <= 100) l->part = mb; else l->mistake = true; }
+                else if (mb >= 1 && mb <= (int)((USER_HEAP_END - USER_HEAP) >> 20)) l->memory = mb; else l->mistake = true;
             } else if (l->count < MAX_RULES && word[0] == '/' && path_join("/", word, path) && strlen(path) < sizeof word) {
                 l->rules[l->count].kind = kind;
                 strlcpy(l->rules[l->count++].path, path, sizeof word);
@@ -113,7 +117,12 @@ bool limits_load(const char *program, const struct view *v, struct limits **out)
     return true;
 }
 
-size_t limits_memory(const struct limits *l) { return l && l->memory ? (size_t)l->memory << 20 : USER_USUAL; }
+size_t limits_memory(const struct limits *l) {
+    size_t ram = memory_stats().total_pages, most = USER_HEAP_END - USER_HEAP;       /* 2 GiB of RAM is more than half of what size_t can say */
+    size_t part = ram / 100 * (l && l->part ? l->part : 12) * PAGE_SIZE, least = l && l->memory ? (size_t)l->memory << 20 : USER_USUAL;
+    if (l && l->memory && !l->part) return least;
+    return part > most ? most : part > least ? part : least;
+}
 bool limits_network(const struct limits *l) { return !l || l->network != NET_NONE; }
 
 /* Addresses that aren't somewhere on the internet: this computer, the one it runs on, those near it. */
@@ -155,8 +164,8 @@ bool limits_serves(const struct limits *l, const char *path) {
 }
 
 bool limits_room(size_t size) {                 /* the last quarter of the space is for the others */
-    size_t total, left = fs_space(&total);
-    return fs_count < FS_MAX - FS_MAX / 4 && left >= total / 4 && size <= left - total / 4;
+    uint32_t total, left = fs_space(&total);
+    return fs_count < FS_MAX - FS_MAX / 4 && left >= total / 4 && size / 1024 <= left - total / 4;
 }
 
 /* ---- the rights of programs that aren't the administrator's ---- */
@@ -229,8 +238,9 @@ bool rights_allow(const char *path, int what, const struct limits *own, bool rul
     if (within(path, "/proc")) return true;           /* proc.c looks itself who may do what */
     preempt_disable();
     const struct limits *l = everyone();
-    enum kind kind = READS;
-    size_t best = 0;
+    bool key = within(path, KEY);
+    enum kind kind = key ? HIDES : READS;
+    size_t best = key ? strlen(KEY) : 0;
     int in = 0;
     bool holds = false;                         /* something there that can't be changed */
     for (int i = 0; l && i < l->count; i++) {
@@ -270,7 +280,7 @@ void limits_text(const struct limits *l, char *out, size_t cap) {
     for (int i = 0; i < l->count && n + 110 < cap; i++) n += ksnprintf(out + n, cap - n, "%s: %s\n", names[l->rules[i].kind], l->rules[i].path);
     if (l->view) n += ksnprintf(out + n, cap - n, "space: %s\n", view_name(l->view));
     if (l->private && n < cap) n += ksnprintf(out + n, cap - n, "windows: private\n");
-    if (l->memory && n < cap) n += ksnprintf(out + n, cap - n, "memory: %d\n", l->memory);
+    if (l->memory && n < cap) n += ksnprintf(out + n, cap - n, l->part ? "memory: %d %d%%\n" : "memory: %d\n", l->memory, l->part);
     if (n < cap) ksnprintf(out + n, cap - n, "network: %s\n", networks[l->network]);
 }
 

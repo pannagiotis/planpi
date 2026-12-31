@@ -67,7 +67,7 @@ def good_path(path):
     if not path.startswith("/"):
         raise ValueError("a path starts with /, such as /data")
     path = os.path.normpath(path)
-    if ": " in path or path.endswith((" read", ":")) or any(c < " " for c in path) or len(path.encode()) > 250 or any(len(part.encode()) > 63 for part in path.split("/")):
+    if ": " in path or path.endswith((" read", ":")) or any(c < " " for c in path) or len(path.encode()) > 1000 or any(len(part.encode()) > 255 for part in path.split("/")):
         raise ValueError("this path can't be used in a space")
     return path
 

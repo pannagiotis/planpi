@@ -328,6 +328,7 @@ int view_owner(const struct view *v, const char *path) { REAL(0); return fs_owne
 int view_read_at(const struct view *v, const char *path, size_t offset, char *to, size_t size) { REAL(FS_NONE); return fs_read_at(real, offset, to, size); }
 bool view_write(const struct view *v, const char *path, const char *data, size_t size, bool append) { REAL(false); return fs_write(real, data, size, append); }
 bool view_write_at(const struct view *v, const char *path, size_t offset, const char *data, size_t size) { REAL(false); return fs_write_at(real, offset, data, size); }
+bool view_resize(const struct view *v, const char *path, size_t size) { REAL(false); return fs_resize(real, size); }
 int view_replace(const struct view *v, const char *path, const char *old, size_t old_size, const char *data, size_t size) { REAL(-1); return fs_replace(real, old, old_size, data, size); }
 int view_create(const struct view *v, const char *path) { REAL(-1); return fs_create(real); }
 int view_take(const struct view *v, const char *path, char *to, size_t cap) { REAL(FS_NONE); return fs_take(real, to, cap); }

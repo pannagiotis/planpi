@@ -3,4 +3,4 @@ write: /home/browser
 add: /home/downloads
 own: /windows
 network: internet
-memory: 96
+memory: 96 25%

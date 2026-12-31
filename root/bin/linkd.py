@@ -614,7 +614,7 @@ class Here(Link):
         if not isinstance(path, str):
             raise ValueError("path")
         words = path.split("/")
-        if len(words) > 10 or any(not w or w[0] == "." or len(w.encode()) > 63 or any(c < " " or c == "\x7f" for c in w) for w in words):
+        if len(words) > 10 or any(not w or w[0] == "." or len(w.encode()) > 255 or any(c < " " or c == "\x7f" for c in w) for w in words):
             raise ValueError("path")
         window = self.shown.get(words[0])
         real = "/".join([window.folder] + words[1:]) if window else None
@@ -706,7 +706,7 @@ class Here(Link):
         if not os.path.isdir(folder):
             return
         new = message["new"]
-        to = f"{folder}/.{name}"[:250] if new else real     # a new one is seen when all of it is there
+        to = f"{folder}/.{name[:100]}" if new else real     # a new one is seen when all of it is there
         if new and not at:
             self.sizes[path] = 0
         if not new and at + len(data) > self.sizes.get(path, 0) or new and at != self.sizes.get(path):

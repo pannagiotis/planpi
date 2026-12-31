@@ -91,7 +91,7 @@ def arguments(args):
 
 
 def good_name(name):
-    return 0 < len(name.encode()) < 64 and name[0] not in ".-" and "/" not in name and min(name) >= " " and name != "log"
+    return 0 < len(name.encode()) < 256 and name[0] not in ".-" and "/" not in name and min(name) >= " " and name != "log"
 
 
 def show_all():

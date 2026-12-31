@@ -1,4 +1,4 @@
-"""editor [file [line]]: a text editor in a window. Python files are shown in colors."""
+"""editor [file [line]]: a text editor in a window. Python, HTML, CSS, JavaScript and PHP are shown in colors."""
 import os
 import sys
 import time
@@ -6,7 +6,7 @@ import time
 import admin
 import planpi
 from choosing import choose
-from editing import INKS, Text, cell, character, ctrl, shown
+from editing import INKS, Text, cell, character, ctrl, language, shown
 from saving import failure, stamp
 from window import Window, change, dialog
 
@@ -67,7 +67,7 @@ class Editor(Text):
         super().__init__(text.replace("\r\n", "\n") if self.newline == "\r\n" else text)
         self.top = self.left = 0
         self.path = path
-        self.highlighting = path.endswith(".py")
+        self.highlighting = language(path)
         return True
 
     def save(self, new_name=False):
@@ -94,7 +94,7 @@ class Editor(Text):
             return False
         self.seen = stamp(path)
         self.path = path
-        self.highlighting = path.endswith(".py")
+        self.highlighting = language(path)
         self.quotes = [""]
         self.changed = False
         self.message = "Saved"
@@ -203,9 +203,11 @@ class Editor(Text):
         y, x = self.y - self.top, cell(self.lines[self.y], self.x) - left
         cursor = f"{y} {x + margin}" if 0 <= y < self.rows and 0 <= x <= columns else None
         name = self.path or "New text"
+        if name.startswith("/tmp/server-files/"):   # /apps/FTP.py watches this copy, and sends what is saved
+            name = os.path.basename(name) + " (on the server)"
         now = ("\n".join(rows), ", ".join(inks), ", ".join(shades), cursor, f"{self.top} {self.rows} {len(self.lines)}")
         info = (("* " if self.changed else "") + self.before_name + name, f"line {self.y + 1}, column {self.x + 1}"
-                + ("   Python" if self.highlighting else "") + ("   not saved" if self.changed else "")
+                + ("   " + self.highlighting if self.highlighting else "") + ("   not saved" if self.changed else "")
                 + (f"   {self.message}" if self.message else ""))
         if (now, info) == self.drawn:
             return

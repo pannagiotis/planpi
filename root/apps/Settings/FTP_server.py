@@ -13,7 +13,7 @@ if not planpi.admin():                       # who may connect is for the admini
         pass
     sys.exit()
 
-w = Window("FTP server", width=560, height=560, resizable="no", x=200, y=60)
+w = Window("FTP server", width=560, height=604, resizable="no", x=200, y=60)
 w.add("text", "state", x=16, y=17, width=400, height=16)
 w.add("button", "switch", x=-126, y=10, width=110, height=30)
 w.add("text", "t1", "Addresses that may connect; nobody else can", x=16, y=52, color="blue")
@@ -34,7 +34,10 @@ w.add("list", "log", x=16, y=394, width=-16, height=74)
 w.add("text", "t6", "Address of the computer that runs QEMU", x=16, y=480, color="blue")
 w.add("text", "t7", "Only needed for connections from other\ncomputers, such as 192.168.1.10", x=200, y=496, width=-16, height=32, color="grey")
 w.add("field", "address", x=16, y=498, width=170, height=26)
-w.add("text", "notice", notice.REMOTE.replace("\n", " "), x=16, y=534, width=-16, height=16, color="red")
+w.add("text", "t8", "Encryption (TLS)", x=16, y=538, color="blue")
+w.add("button", "tls", x=160, y=532, width=250, height=28)
+w.add("text", "certificate", "", x=16, y=564, width=-16, height=16, color="grey")
+w.add("text", "notice", notice.REMOTE.replace("\n", " "), x=16, y=582, width=-16, height=16, color="red")
 w.set(focus="allow")
 write = True
 names = []
@@ -50,6 +53,13 @@ def show():
         w["state"].text = text
         w["state"].set(color="green" if on else "grey")
         w["switch"].text = "Turn off" if on else "Turn on"
+    text = "Everybody must encrypt" if ftp.load().get("tls") == "only" else "Also without, if they can't"
+    if w["tls"].text != text:
+        w["tls"].text = text
+    text = ftp.fingerprint()
+    text = f"Certificate (SHA-256): {text[:29]}... \"ftp\" shows all" if text else ""
+    if w["certificate"].text != text:
+        w["certificate"].text = text
     lines = []
     for name in names:
         user = ftp.load(f"{ftp.USERS}/{name}")
@@ -102,6 +112,8 @@ for event in w.events(every=2):
             else:
                 save_addresses()
                 ftp.start()
+        elif kind == "click" and name == "tls":
+            ftp.change("tls", "also" if ftp.load().get("tls") == "only" else "only")
         elif kind == "click" and name == "write":
             write = not write
             w["write"].text = "May change files" if write else "Can only read"

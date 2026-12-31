@@ -7,7 +7,7 @@ cd "$(dirname "$0")/../.."
 out=$PWD/build/host
 mkdir -p "$out/src/python" "$out/third_party"
 cp -u src/python/*.c src/python/*.h src/python/*.inc "$out/src/python/"
-cp -u src/fs.c src/path.c src/utf8.c src/program.h src/draw.c src/stream.c src/limits.c src/spaces.c src/node.h src/font.S src/font.bin "$out/src/"
+cp -u tests/host/nodisk.c src/blocks.c src/fs.c src/path.c src/utf8.c src/program.h src/draw.c src/stream.c src/limits.c src/spaces.c src/node.h src/font.S src/font.bin "$out/src/"
 sed -e 's/uint32_t f; asm volatile("pushf.*return f;/return 0;/' -e 's/asm volatile("push %0; popf".*/(void)f; }/' \
     -e 's/^void strlcpy.*/#include <string.h>\n#define strlcpy planpi_strlcpy\nvoid planpi_strlcpy(char *d, const char *s, size_t cap);/'     -e '/^static inline.*\(outb\|outw\|outl\|inb\|inw\|inl\)(/d' src/kernel.h > "$out/kernel.h.new"
 cmp -s "$out/kernel.h.new" "$out/src/kernel.h" || mv "$out/kernel.h.new" "$out/src/kernel.h"
@@ -33,7 +33,7 @@ ln -sfn "$PWD/third_party/tweetnacl" "$out/third_party/tweetnacl"
 ln -sfn "$PWD/third_party/quickjs" "$out/third_party/quickjs"
 sed -e 's/-m32 -march=pentium4 -mfpmath=sse//' -e 's/-O2/-O1/' -e 's/-DNDEBUG//' \
     -e 's/-ffreestanding -nostdinc -I libc -isystem $(GCC_INC)/$(HOSTFLAGS)/' -e 's/-I js\/libc//' -e 's/support\.c/host.c/' \
-    -e 's/^SRC_C = /SRC_C = ..\/fs.c ..\/path.c ..\/draw.c ..\/stream.c ..\/limits.c ..\/spaces.c ..\/utf8.c /' -e 's/-Werror/-Wno-error/' \
+    -e 's/^SRC_C = /SRC_C = ..\/fs.c ..\/blocks.c ..\/nodisk.c ..\/path.c ..\/draw.c ..\/stream.c ..\/limits.c ..\/spaces.c ..\/utf8.c /' -e 's/-Werror/-Wno-error/' \
     -e 's/$(SRC_LIB_LIBM_DBL_C) $(SRC_LIB_LIBM_DBL_SQRT_SW_C)//' src/python/Makefile > "$out/src/python/Makefile"
 cd "$out/src/python"
 make -s -j8 BUILD="$out/obj" HOSTFLAGS="-DHOST -D_GNU_SOURCE -Dkvsnprintf=vsnprintf -Dksnprintf=snprintf \

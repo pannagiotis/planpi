@@ -54,6 +54,7 @@ static MP_NORETURN void fail_create(const char *path, mp_obj_t path_in) {
 }
 
 /* ---- open files ---- */
+#define AT_ONCE (256u << 10)                    /* while the kernel copies, other programs wait */
 struct file {
     mp_obj_base_t base;
     char *path;                                 /* NULL when closed */
@@ -85,8 +86,8 @@ static mp_uint_t file_read(mp_obj_t self, void *buf, mp_uint_t size, int *errcod
             continue;
         }
         bool direct = left >= sizeof f->buf;
-        int n = fs_read_at(f->path, f->pos, direct ? (char *)buf + done : f->buf, direct ? left : sizeof f->buf);
-        if (n < 0) { *errcode = missing(f->path); return MP_STREAM_ERROR; }
+        int n = fs_read_at(f->path, f->pos, direct ? (char *)buf + done : f->buf, !direct ? sizeof f->buf : left < AT_ONCE ? left : AT_ONCE);
+        if (n < 0) { *errcode = n == FS_DAMAGED ? MP_EIO : missing(f->path); return MP_STREAM_ERROR; }
         if (!n) break;
         f->pos += n;
         if (direct) done += n;
@@ -114,8 +115,13 @@ static mp_uint_t file_write(mp_obj_t self, const void *buf, mp_uint_t size, int 
     }
     if (f->append) f->pos = length;
     /* Straight to the file system, so nothing is lost without close(). */
-    if (!fs_write_at(f->path, f->pos, buf, size)) { *errcode = why_not(f->path); return MP_STREAM_ERROR; }
-    f->pos += size;
+    mp_uint_t done = 0;
+    do {
+        mp_uint_t some = size - done < AT_ONCE ? size - done : AT_ONCE;
+        if (!fs_write_at(f->path, f->pos, (const char *)buf + done, some)) { *errcode = why_not(f->path); return MP_STREAM_ERROR; }
+        f->pos += some;
+        done += some;
+    } while (done < size);
     return size;
 }
 
@@ -132,7 +138,7 @@ static mp_uint_t file_ioctl(mp_obj_t self, mp_uint_t request, uintptr_t arg, int
         int64_t to = s->offset;
         if (s->whence == MP_SEEK_CUR) to += f->pos;
         if (s->whence == MP_SEEK_END) to += length > 0 ? length : 0;
-        if (to < 0 || to > 0x40000000) { *errcode = MP_EINVAL; return MP_STREAM_ERROR; }
+        if (to < 0 || to > FS_LONGEST) { *errcode = MP_EINVAL; return MP_STREAM_ERROR; }
         f->pos = s->offset = to;
         return 0;
     }
@@ -224,16 +230,8 @@ static mp_obj_t file_truncate(size_t n, const mp_obj_t *args) {
     mp_int_t want = n > 1 ? mp_obj_get_int(args[1]) : (mp_int_t)f->pos;
     int size = fs_stat(f->path);
     if (size < 0 || want < 0) raise_os_error(size < 0 ? missing(f->path) : MP_EINVAL);
-    if (far_is(f->path)) {
-        if (want > 0x40000000 || !far_resize(f->path, want)) raise_os_error(want > 0x40000000 ? MP_EINVAL : why_not(f->path));
-    } else if (want > size) {
-        if (!fs_write_at(f->path, want, "", 0)) raise_os_error(MP_ENOSPC);
-    } else {
-        char *keep = m_new(char, want + 1);
-        fs_read_at(f->path, 0, keep, want);
-        if (!fs_write(f->path, keep, want, false)) raise_os_error(MP_ENOSPC);
-        m_del(char, keep, want + 1);
-    }
+    if (want > (mp_int_t)FS_LONGEST) raise_os_error(MP_EINVAL);
+    if (!(far_is(f->path) ? far_resize(f->path, want) : fs_resize(f->path, want))) raise_os_error(why_not(f->path));
     return mp_obj_new_int(want);
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(file_truncate_obj, 1, 2, file_truncate);
@@ -407,10 +405,10 @@ static MP_DEFINE_CONST_FUN_OBJ_2(vfs_stat_obj, vfs_stat);
 
 static mp_obj_t vfs_statvfs(mp_obj_t self, mp_obj_t path_in) {
     (void)self; (void)path_in;
-    size_t total, free = fs_space(&total);
+    uint32_t total, free = fs_space(&total);
     mp_obj_t t[10];
     for (int i = 0; i < 10; i++) t[i] = MP_OBJ_NEW_SMALL_INT(0);
-    t[0] = t[1] = MP_OBJ_NEW_SMALL_INT(1);
+    t[0] = t[1] = MP_OBJ_NEW_SMALL_INT(1024);
     t[2] = mp_obj_new_int(total);
     t[3] = t[4] = mp_obj_new_int(free);
     t[9] = MP_OBJ_NEW_SMALL_INT(NAME_CAP - 1);

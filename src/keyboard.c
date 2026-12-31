@@ -227,6 +227,7 @@ static void keyboard_irq(void) {
     static enum { NOT, BY_ALT, BY_SUPER } switching;    /* Alt+Tab or Super+Tab was pressed, and Alt or Super is still down */
     static bool super_alone;                    /* no other key since it went down */
     static bool chord;                          /* only the keys for switching have been pressed */
+    static bool entered;                        /* Super+Enter, and Enter is still down: it doesn't repeat */
     uint8_t code = inb(0x60);
     if (code == 0xE0) { extended = true; return; }
     if (code >= 0xE1) return;
@@ -272,6 +273,7 @@ static void keyboard_irq(void) {
         return;
     }
     chord = false;
+    if (key == 0x1C && !down) entered = false;
     if (!down) return;
     if (key == 0x3A) { caps = !caps; return; }
     if (key == 0x45) { num = !num; return; }
@@ -284,6 +286,10 @@ static void keyboard_irq(void) {
             switching = BY_SUPER;
             screen_key(KEY_ALT | (mods & KEY_SHIFT) | '\t');
         } else if (key == 0x01 && switching) screen_key(27);
+        else if (key == 0x1C) {
+            if (!entered) screen_key(KEY_SUPER | '\n');
+            entered = true;
+        }
         else {
             uint32_t c = ext ? key == 0x48 ? KEY_UP : key == 0x50 ? KEY_DOWN : key == 0x4B ? KEY_LEFT : key == 0x4D ? KEY_RIGHT : 0
                 : key >= 0x02 && key <= 0x0B ? (uint32_t)"1234567890"[key - 0x02]       /* also where these keys give other characters */
@@ -291,6 +297,9 @@ static void keyboard_irq(void) {
             if (c) screen_key(KEY_SUPER | (mods & KEY_SHIFT) | c);
         }
         return;
+    }
+    if ((ext && key == 0x5D) || (key == 0x44 && !ext && shift && !ctrl)) {      /* what the right button of the mouse does */
+        if (screen_owner) { screen_key(KEY_MENU); return; }
     }
     if (alt && key == 0x3E && screen_owner) { screen_key(KEY_ALT | (KEY_F1 + 3)); return; }
     if (((key >= 0x3B && key <= 0x44) || key == 0x57) && !ext) { typed((key == 0x57 ? KEY_F11 : KEY_F1 + key - 0x3B) | mods); return; }

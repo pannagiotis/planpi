@@ -531,7 +531,7 @@ def _targets(z, info_folder):
         if parts[0] == info_folder and parts[-1] in ("RECORD", "RECORD.jws", "RECORD.p7s", "INSTALLER"):
             continue
         name = "/".join(parts)
-        if any([len(p.encode()) > 63 for p in parts]) or len((HOME + "/" + name).encode()) > 240:
+        if any([len(p.encode()) > 255 for p in parts]) or len((HOME + "/" + name).encode()) > 1000:
             raise Problem("%s has a file with a name that is too long for Plan Π: %s" % (info_folder[:-10], name))
         out.append((i, name))
     return out, left

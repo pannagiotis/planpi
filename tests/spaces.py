@@ -177,7 +177,7 @@ def shell(vm):
 
     # ---- mistakes ----
     for i, line in enumerate(("/a /b", "a: /b", "/a: b", "/: /real", "/a:", "/a: read", "everything else: gone", "/a: /b\n/a/../a: /c", "/a: hiden",
-                              "/" + "x" * 70 + ": /real", "\n".join(f"/p{n}: /real" for n in range(25)))):
+                              "/" + "x" * 300 + ": /real", "\n".join(f"/p{n}: /real" for n in range(25)))):
         vm.put("/home/spaces/bad", line + "\n")
         out = vm.run("python -c \"import planpi; planpi.run('/apps/probe.py', '1', space='bad')\"")
         check(f"spaces: mistake {i + 1} is refused", "ValueError: mistake in line" in out and "= 1" not in out, out)

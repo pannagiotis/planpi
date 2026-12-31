@@ -264,8 +264,16 @@ static int far_call(struct program *p, uint32_t call, const char *path, const ch
         return may_change(p, to, real_to, r == FS_NONE ? ADD : WRITE | REMOVE) && fs_rename(real, real_to);
     }
     case CALL_TAKE: return FS_NONE;
+    case CALL_RESIZE: return 0;                 /* there is CALL_FAR_RESIZE */
     }
     return 0;
+}
+
+/* On a full disk, what was deleted or replaced is free as soon as that is saved. */
+static bool more_room(bool *tried) {
+    if (*tried || !fs_room_waits()) return false;
+    *tried = true;
+    return store_sync();
 }
 
 static int file_call(struct program *p, uint32_t call, uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
@@ -274,8 +282,8 @@ static int file_call(struct program *p, uint32_t call, uint32_t a, uint32_t b, u
         bool number = call == CALL_STAT || call == CALL_READ || call == CALL_LIST || call == CALL_REPLACE || call == CALL_CREATE || call == CALL_TAKE;
         return number ? FS_NONE : 0;
     }
-    int r = -1;
-    bool is_new, ok;
+    int r = -1, size;
+    bool is_new, ok, tried = false;
     const char *real = view_real(p->view, path, other);
     if (real && far_is(real)) return far_call(p, call, path, real, b, c, d);
     switch (call) {
@@ -311,6 +319,7 @@ static int file_call(struct program *p, uint32_t call, uint32_t a, uint32_t b, u
         return r;
     case CALL_WRITE:                            /* path, data, size, append */
         need(p, b, c, false);
+    write_again:
         preempt_disable();
         is_new = view_stat(p->view, path) == FS_NONE;
         if ((ok = may_write(p, path, c))) {
@@ -320,13 +329,15 @@ static int file_call(struct program *p, uint32_t call, uint32_t a, uint32_t b, u
             if (ok) wrote(p, path, is_new);
         }
         preempt_enable();
+        if (!ok && more_room(&tried)) goto write_again;
         return ok;
     case CALL_WRITE_AT:                         /* path, offset, data, size */
         need(p, c, d, false);
+    write_at_again:
         preempt_disable();
-        int size = view_stat(p->view, path);
+        size = view_stat(p->view, path);
         uint64_t end = (uint64_t)b + d;
-        ok = size >= 0 && end <= 0x40000000 && may_write(p, path, end > (uint32_t)size ? end - size : 0);
+        ok = size >= 0 && end <= FS_LONGEST && may_write(p, path, end > (uint32_t)size ? end - size : 0);
         if (ok) {
             user_open();
             ok = view_write_at(p->view, path, b, (const char *)c, d);
@@ -334,12 +345,21 @@ static int file_call(struct program *p, uint32_t call, uint32_t a, uint32_t b, u
             if (ok) wrote(p, path, false);
         }
         preempt_enable();
+        if (!ok && more_room(&tried)) goto write_at_again;
+        return ok;
+    case CALL_RESIZE:
+        preempt_disable();
+        size = view_stat(p->view, path);
+        ok = size >= 0 && b <= FS_LONGEST && may_write(p, path, b > (uint32_t)size ? b - size : 0) && view_resize(p->view, path, b);
+        if (ok) wrote(p, path, false);
+        preempt_enable();
         return ok;
     case CALL_REPLACE:                          /* path, old or 0, its size, data, size */
         if (b) need(p, b, c, false);
         uint32_t sizes[2];                      /* the last two come in memory */
         take(p, sizes, d, sizeof sizes);
         need(p, sizes[0], sizes[1], false);
+    replace_again:
         preempt_disable();
         is_new = view_stat(p->view, path) == FS_NONE;
         if ((!b || may(p, path, READ)) && may_write(p, path, sizes[1])) {
@@ -349,6 +369,7 @@ static int file_call(struct program *p, uint32_t call, uint32_t a, uint32_t b, u
             if (r == 1) wrote(p, path, is_new);
         }
         preempt_enable();
+        if (r < 0 && more_room(&tried)) goto replace_again;
         return r;
     case CALL_CREATE:
         preempt_disable();
@@ -622,7 +643,7 @@ static int screen_call(struct program *p, uint32_t call, uint32_t a, uint32_t b,
 
 static uint32_t answer(struct frame *f, struct program *p) {
     uint32_t a = f->ebx, b = f->ecx, c = f->edx, d = f->esi, e = f->edi, r;
-    if (f->eax >= CALL_MAY && f->eax <= CALL_FAR_ABOUT) return file_call(p, f->eax, a, b, c, d);
+    if (f->eax >= CALL_MAY && f->eax <= CALL_RESIZE) return file_call(p, f->eax, a, b, c, d);
     if (f->eax >= CALL_NET_OPEN && f->eax <= CALL_NET_LOOKUP) return net_call(p, f->eax, a, b, c, d, e);
     if (f->eax >= CALL_START && f->eax < CALL_SCREEN_OPEN) return free_call(p, f->eax, a, b, c, d, e);
     if (f->eax >= CALL_SCREEN_OPEN && f->eax < CALLS) return screen_call(p, f->eax, a, b, c, d);
@@ -759,7 +780,7 @@ static uint32_t answer(struct frame *f, struct program *p) {
         user_shut();
         return r;
     case CALL_SPACE: {
-        size_t total, left = fs_space(&total);
+        uint32_t total, left = fs_space(&total);
         give(p, a, &total, sizeof total);
         return left;
     }

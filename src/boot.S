@@ -9,7 +9,7 @@
 
 .section .bss
 .align 16
-boot_stack: .skip 16384
+boot_stack: .skip 65536
 boot_stack_top:
 
 .section .data

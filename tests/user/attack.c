@@ -218,7 +218,7 @@ static const char *const takes[CALLS] = {
     [CALL_KEY_READY] = ".", [CALL_IN] = "b", [CALL_IN_READY] = ".", [CALL_OUT] = "r", [CALL_MEMORY] = "m",
     [CALL_MAY] = "pn", [CALL_OWNS] = "p", [CALL_STAT] = "p", [CALL_MTIME] = "p", [CALL_CHANGES] = "p", [CALL_OWNER] = "p", [CALL_CHANGE_WAIT] = "pn.t",
     [CALL_READ] = "pnb", [CALL_LIST] = "pb", [CALL_WRITE] = "prn", [CALL_WRITE_AT] = "pnr", [CALL_REPLACE] = "prw", [CALL_CREATE] = "p",
-    [CALL_TAKE] = "pb", [CALL_MKDIR] = "p", [CALL_REMOVE] = "p", [CALL_REMOVE_EMPTY] = "p", [CALL_RENAME] = "pp", [CALL_SPACE] = "a",
+    [CALL_TAKE] = "pb", [CALL_MKDIR] = "p", [CALL_REMOVE] = "p", [CALL_REMOVE_EMPTY] = "p", [CALL_RENAME] = "pp", [CALL_RESIZE] = "p", [CALL_SPACE] = "a",
     [CALL_MAY_NET] = ".", [CALL_MAY_ADDRESS] = "n", [CALL_NET_OPEN] = "n", [CALL_NET_CONNECT] = "hin", [CALL_NET_ERROR] = "h", [CALL_NET_BIND] = "hin",
     [CALL_NET_LISTEN] = "hn", [CALL_NET_ACCEPT] = "h", [CALL_NET_SEND] = "hr", [CALL_NET_SEND_TO] = "hrin", [CALL_NET_RECEIVE] = "hbna",
     [CALL_NET_SHUTDOWN] = "h", [CALL_NET_CLOSE] = "h", [CALL_NET_READY] = "hn", [CALL_NET_WAIT] = "hn.t", [CALL_NET_ADDRESS] = "hna", [CALL_NET_LOOKUP] = "pa",

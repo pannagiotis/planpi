@@ -34,8 +34,10 @@ the browser saves go to `/home/downloads`, and Files opens a picture in a window
 | Super+arrow | the nearest window in that direction; behind the last one, from the other side again |
 | Super+1 to Super+9, Super+0 | another [desktop](#ten-desktops), 1 to 10 |
 | Super+Shift+1 to 0 | moves the window to that desktop; you stay |
+| Super+Enter | a new terminal ([term9](#term9)) |
+| Menu key, Shift+F10 | what the right button does, at the cursor or the selected line; then the arrows and Enter. In rio, the menu of the window if there is nothing else |
 | Super+D | opens an application: type a part of its name, Enter. Up and Down choose another one, Esc closes |
-| Super+R, Super+M | another size, another place: the arrows (with Shift: a little) or the mouse, then Enter or a click. Esc, or the right button: as it was |
+| Super+R, Super+M | another size, another place: the arrows (with Shift: a little) or the mouse, then Enter or a click. Esc, or the right button: as it was. A sign in the window says RESIZE or MOVE as long as that lasts |
 | Super+F, the square next to the X, a double click on the title | the window fills the screen; again: as before |
 | Super+H, `_` | hides (minimizes) a window; so does a click on the active window's name in the bar |
 | Super+Shift+D | hides all windows of this desktop, and brings them back; also "Show desktop" in the menu |
@@ -49,8 +51,10 @@ Alt+F4 may close QEMU itself, like pulling the plug.
 ### Ten desktops
 
 Each window is on one of ten desktops, and the screen shows one of them, in rio too. A program that starts opens its window on the one
-that is shown. The bar has the numbers of those with windows, and a click goes there. rio shows the number
-for a moment, and its menu has all ten, with what is on them, under "More". Alt+Tab, the arrows and the bar only know the windows
+that is shown. The bar has the numbers of those with windows, and a click goes there; in rio they are in the corner at the bottom,
+behind the windows, once you use more than the first one, and its menu has all ten, with what is on them, under "More". When you go to
+another one, all ten numbers are in the middle of the screen for a moment: blue is where you are, grey are those with windows. The key of the desktop
+where you are shows them, too. Alt+Tab, the arrows and the bar only know the windows
 of this desktop; when the plumber or a program brings a window to the front, its desktop comes with it.
 
 These are files, too: `desktop: 3` in a window's `contents` moves it, and the number in `/windows/.desktop` is the one that is shown:
@@ -228,6 +232,36 @@ What talks to the servers is `/bin/maild.py`, with [limits](README.md#limits-for
 own folders in `/home/mail`; the window puts attachments where you want them. It gives the password only to a server that proves its name, and never without encryption. For a
 server at home, write `network: yes` in `/limits/bin/maild.py`.
 
+## FTP
+
+`/apps/FTP.py`, in the menu: your files at the left, those of a server at the right. Select some and press "Send →" or "← Get"; whole
+folders go, too. A double click opens a folder, or copies a file to the other side. The buttons above each side, and
+the right button, open and edit files, make folders, rename and delete. It asks before it replaces a file.
+
+**Edit** opens a file in the Editor (texts of up to 1 MB), also one that is on the server: **each time you save it there, it goes back to the server.**
+**Open** does the same, with Pictures for a picture and the Writer for a `.docx`; a program is never run, only shown. If somebody else has changed the file
+on the server meanwhile, you are asked first. If the connection has ended, the window says that the file is not on the server; it is sent when
+you connect again. Leave the FTP window open as long as you edit: it is what sends the file.
+
+| | |
+|---|---|
+| FTP with TLS | encrypted; the usual port is 21. Also called explicit TLS, FTPES |
+| FTP, TLS at once | the same, encrypted from the first byte; port 990. Also called implicit, FTPS |
+| SFTP (SSH) | files over [ssh](README.md#ssh-other-computers), with your keys, or it asks for the password; port 22 |
+| FTP, not encrypted | **everybody on the way can read the password and the files.** Only after a question, and shown in red |
+
+- The address can have a port, `server:2121`. The user is `anonymous` if you give none.
+- It never goes on without encryption by itself: if a server has no TLS, you are asked before your password is sent.
+- If a server's certificate isn't from a known authority, as at home, you see its fingerprint and decide. Later only that
+  same one is good, and you are warned if it has changed.
+- "Servers" has those you were connected to. They are files in `/home/ftp/servers`: how to connect, and the certificate that you
+  trusted. **Passwords aren't kept**; you type them each time.
+- If the connection breaks, it connects again and goes on from where it was, if the server can. A file that comes is only put in its
+  place when it is complete. If you stop one that is being sent, a part of it stays on the server.
+- Links in a folder are left out when the whole folder is copied, since they may lead anywhere.
+- What speaks FTP is `/bin/ftpc.py`, a [limited program](README.md#limits-for-programs): it has the network, and none of your files. The window looks through
+  the names that it brings, and gives it only the files that you send.
+
 ## faces
 
 `/apps/faces.py`, in the menu: who has written to you, as in Plan 9. Each unread message in your mail is the face of
@@ -295,7 +329,8 @@ memory, where it is all that each has. A machine must allow it: there, in Machin
 ## Editor
 
 Files opens texts of up to 1 MB in it; `/apps/editor.py FILE &` does so in the
-Terminal. Text is UTF-8, and files that end in `.py` are shown in colors.
+Terminal. Text is UTF-8, and these are shown in colors, by the end of their names: Python, HTML (also XML and SVG), CSS, JavaScript (also
+JSON) and PHP; styles, scripts and PHP also inside a page. Lines of more than 5000 characters stay without colors. acme and `edit` do the same.
 
 | | |
 |---|---|

@@ -1098,6 +1098,19 @@ class Question:
         return False
 
 
+DIGITS = "75557", "26227", "71747", "71717", "55711", "74717", "74757", "71111", "75757", "75717"     # five rows of three points each
+
+
+def large(x, y, text, size, ink):
+    """Text of digits, in points of this size: each digit is 3 wide and 5 high, with 1 between them."""
+    for c in text:
+        for row, points in enumerate(DIGITS[int(c)]):
+            for column in range(3):
+                if int(points) & 4 >> column:
+                    screen.fill(x + column * size, y + row * size, size, size, ink)
+        x += 4 * size
+
+
 class Desktop:
     def __init__(self):
         self.question = None                    # for the administrator's password: it is above everything, and gets all keys
@@ -1109,7 +1122,9 @@ class Desktop:
         self.seen_here = -1
         self.placing = None                     # Super+R, Super+M: [Resize or Move, window, (x, y, width, height), where the mouse was, whether it filled the screen]
         self.launcher = None                    # Super+D
-        self.boxes = []                         # the numbers in the bar: (x0, x1, desktop)
+        self.boxes = []                         # the small numbers, in the bar or rio's corner: (x0, x1, desktop)
+        self.shown_used = {1}                   # rio: the numbers in its corner when it was last drawn
+        self.overview = None                    # after a change of the desktop: until when the ten large numbers are shown
         self.switch = None                      # during Alt+Tab: (windows, number of the chosen one)
         self.damaged = []
         self.menus = []                         # the open ones: each belongs to an item of the one before
@@ -1371,6 +1386,9 @@ class Desktop:
                     self.damage_window(w)
             self.shown_active = active
             self.damage_bar()
+        if RIO and self.used() != self.shown_used:
+            self.shown_used = self.used()
+            self.damage(WIDTH - 208, HEIGHT - 28, WIDTH - 8, HEIGHT - 8)
         windows = [w for w in self.windows if not w.hidden]
         for area in self.damaged:
             covered = 0                         # nothing below a window that hides it all
@@ -1382,6 +1400,9 @@ class Desktop:
             if not covered:
                 if RIO:
                     screen.fill(0, 0, WIDTH, HEIGHT, 0x777777)
+                    self.boxes = []
+                    if self.used() != {1}:      # no bar: the numbers are in the corner, behind the windows
+                        self.draw_numbers(WIDTH - 8, HEIGHT - 28)
                 elif not screen.wallpaper():
                     screen.gradient(0, 0, WIDTH, HEIGHT, *WALLPAPER)
                 if self.picture and not RIO:
@@ -1393,8 +1414,12 @@ class Desktop:
             set_clip(area)
             if area[1] < BAR:
                 self.draw_bar()
+            if self.placing:
+                self.draw_placing()
             self.draw_rio()
             self.draw_menu()
+            if self.overview is not None:
+                self.draw_overview()
             if self.switch:
                 self.draw_switch()
             if self.launcher:
@@ -1413,14 +1438,7 @@ class Desktop:
         x = 84
         windows = sorted((w for w in self.windows if w.desktop == HERE), key=lambda w: w.name)
         layout_x, clock_x = self.bar_places()
-        self.boxes, right = [], layout_x - 6    # the desktops that have windows, and this one
-        for n in sorted(self.used(), reverse=True):
-            width = 16 + 8 * (n > 9)
-            right -= width
-            screen.fill(right, 3, width, BAR - 6, ACCENT if n == HERE else 0x38424F)
-            screen.text(right + 4, 5, str(n), 0xFFFFFF)
-            self.boxes.append((right, right + width, n))
-            right -= 2
+        right = self.draw_numbers(layout_x - 6, 3)
         room = min(150, (right - 88) // max(len(windows), 1))
         for w in windows:
             title = w.title()[:max((room - 20) // 8, 0)]
@@ -1433,6 +1451,18 @@ class Desktop:
         layout = planpi.layout().upper()[:3]
         screen.fill(layout_x, 3, len(layout) * 8 + 10, BAR - 6, 0x38424F)
         screen.text(layout_x + 5, 5, layout, 0xFFFFFF)
+
+    def draw_numbers(self, right, y):
+        """The desktops that have windows, and this one. Returns where they begin."""
+        self.boxes = []
+        for n in sorted(self.used(), reverse=True):
+            width = 16 + 8 * (n > 9)
+            right -= width
+            screen.fill(right, y, width, 20, ACCENT if n == HERE else 0x38424F)
+            screen.text(right + 4, y + 2, str(n), 0xFFFFFF)
+            self.boxes.append((right, right + width, n))
+            right -= 2
+        return right
 
     def bar_places(self):
         """Where the keyboard layout and the clock begin."""
@@ -1537,6 +1567,48 @@ class Desktop:
         elif under[1] >= 0 and not isinstance(under[0].items[under[1]][1], list):
             self.close_menu()
             under[0].items[under[1]][1]()
+
+    def menu_by_key(self):
+        """The menu of the right button, where the keyboard is: at the selected line, or the cursor."""
+        w = self.active()
+        if not w:
+            if RIO:
+                self.rio_menu(None, *self.mouse)
+            else:
+                self.press(WIDTH // 2, HEIGHT // 2, right=True)
+        else:
+            x, y = 0, 0
+            part = w.focus
+            if part:
+                x0, y0, x1, y1 = part.area
+                cursor = [number(n, -1, 1 << 20) for n in part.get("cursor", "").split()]
+                x, y = (x0 + x1) // 2, (y0 + y1) // 2
+                if part.kind == "list":
+                    row = min(part.selected() - {-1}, default=0)
+                    if 0 <= row < len(part.lines):
+                        self.show_list_row(part, row)
+                    x, y = x0 + 40, y0 + 2 + part.head() + max(row - part.scroll, 0) * ROW + ROW // 2
+                elif part.kind == "field":
+                    row, column = part.cursor_place()
+                    x, y = x0 + 6 + (column - part.scroll_x) * 8, y0 + 12 + (row - part.scroll) * 16
+                elif part.kind == "page" and len(cursor) == 2 and min(cursor) >= 0:
+                    x, y = x0 + PAGE + cursor[1] * 8, y0 + PAGE + cursor[0] * 16 + 8
+                elif part.kind == "drawing" and len(cursor) == 3:
+                    x, y = x0 + cursor[0], y0 + cursor[1] - part.offset() + 8
+                x, y = max(x0 + 1, min(x, x1 - 2)), max(y0 + 1, min(y, y1 - 2))
+            x, y = max(0, min(x + w.x + EDGE, WIDTH - 1)), max(BAR, min(y + w.y + w.top, HEIGHT - 1))
+            self.press(x, y, right=True)
+            self.grab = None
+            if RIO and not self.menus:
+                self.rio_menu(w, x, y)
+        if self.menus:
+            self.mark_menu(self.menus[0], 0)
+
+    def show_list_row(self, part, row):
+        before = part.scroll
+        part.show_row(row)
+        if part.scroll != before:
+            self.damage_part(part)
 
     def menu_key(self, k):
         menu = self.menus[-1]
@@ -1803,8 +1875,26 @@ class Desktop:
         except OSError:
             pass                                # no room: then only this program knows
         self.seen_here = planpi.changes(HERE_FILE)
-        if RIO:                                 # the desktop has the number in its bar
-            self.say(f"Desktop {n}", 1.5)
+        self.show_overview()
+
+    def show_overview(self, yes=True):
+        """The ten numbers in the middle of the screen, for a moment; no longer when something is typed or pressed."""
+        if yes or self.overview is not None:
+            self.overview = time.ticks_add(time.ticks_ms(), 1200) if yes else None
+            self.damage(*self.overview_area())
+
+    def overview_area(self):
+        return WIDTH // 2 - 268, HEIGHT // 2 - 34, WIDTH // 2 + 268, HEIGHT // 2 + 34
+
+    def draw_overview(self):
+        x0, y0, x1, y1 = self.overview_area()
+        screen.fill(x0, y0, x1 - x0, y1 - y0, 0x2A3340)
+        frame(x0, y0, x1 - x0, y1 - y0, 0x8A93A0)
+        used = self.used()
+        for n in range(1, DESKTOPS + 1):        # this one blue, those with windows grey, the empty ones dark
+            x = x0 + 10 + (n - 1) * 52
+            screen.fill(x, y0 + 10, 48, 48, ACCENT if n == HERE else 0x59616C if n in used else 0x38424F)
+            large(x + (24 - 6 if n < 10 else 24 - 14), y0 + 24, str(n), 4, 0xFFFFFF if n in used else 0x8A93A0)
 
     def send(self, w, n):
         """Moves a window to another desktop; this one stays."""
@@ -1884,8 +1974,7 @@ class Desktop:
         self.stop()
         filled = w.maximized
         self.maximize(w, False)
-        self.placing = [what, w, (w.x, w.y, w.width, w.height), self.mouse, filled]
-        self.say(f"{what}: the arrows (with Shift: a little) or the mouse; Enter or a click: done; Esc: as it was")
+        self.placing = [what, w, (w.x, w.y, w.width, w.height), self.mouse, filled, (w.x, w.y)]
         self.place_by(0, 0)
 
     def place_by(self, dx, dy):
@@ -1895,8 +1984,37 @@ class Desktop:
         else:
             most = whole(w.top)
             width, height = max(60, min(width + dx, most[0])), max(20, min(height + dy, most[1]))
+        self.damage(*self.placing_area())
         self.placing[2] = x, y, width, height
+        self.damage(*self.placing_area())
+        if what == "Move" and not RIO:          # as with the mouse: there the window moves, in rio only its edge
+            self.damage_window(w)
+            w.x, w.y = x, y
+            self.damage_window(w)
         self.show_outline((x, y, x + width + 2 * EDGE, y + w.top + height + EDGE))
+
+    def placing_area(self):
+        """The sign in the middle of the window; all of it can be seen if the window is partly outside."""
+        w, (x, y, width, height) = self.placing[1:3]
+        x = max(0, min(x + EDGE + width // 2 - 116, WIDTH - 232))
+        y = max(BAR, min(y + (w.top + height + EDGE) // 2 - 56, HEIGHT - 112))
+        return x, y, x + 232, y + 112
+
+    def draw_placing(self):
+        """Says what the arrows do now."""
+        x0, y0, x1, y1 = self.placing_area()
+        what, _, (x, y, width, height) = self.placing[:3]
+        screen.fill(x0, y0, x1 - x0, y1 - y0, 0x2A3340)
+        frame(x0, y0, x1 - x0, y1 - y0, 0x8A93A0)
+        middle = (x0 + x1) // 2
+        for i in range(10):                     # the four arrows, around what is done
+            screen.fill(middle - i, y0 + 8 + i, 2 * i + 1, 1, 0xFFFFFF)
+            screen.fill(middle - i, y0 + 65 - i, 2 * i + 1, 1, 0xFFFFFF)
+            screen.fill(x0 + 40 + i, y0 + 36 - i, 1, 2 * i + 1, 0xFFFFFF)
+            screen.fill(x1 - 41 - i, y0 + 36 - i, 1, 2 * i + 1, 0xFFFFFF)
+        for text, at, ink in ((what.upper(), 20, 0xFFFFFF), (f"{x}, {y}" if what == "Move" else f"{width} x {height}", 36, 0xC0C8D0),
+                              ("arrows, Shift: a little", 72, 0xC0C8D0), ("Enter: done   Esc: back", 90, 0xC0C8D0)):
+            screen.text(middle - len(text) * 4, y0 + at, text, ink)
 
     def place_key(self, k):
         step = 4 if k & planpi.SHIFT else 24
@@ -1908,19 +2026,22 @@ class Desktop:
             self.end_place(k != 27)
 
     def end_place(self, done):
-        (what, w, (x, y, width, height), _, filled), self.placing = self.placing, None
+        self.damage(*self.placing_area())
+        (what, w, (x, y, width, height), _, filled, before), self.placing = self.placing, None
         self.show_outline(None)
-        self.say("")
         if w not in self.windows:
             return
         if done and what == "Resize" and (width, height) != (w.width, w.height):
             self.put(w, x, y, width, height)
-        elif done and what == "Move" and (x, y) != (w.x, w.y):
+        elif what == "Move" and (x, y) != before:
             self.damage_window(w)
-            w.write(x=x, y=y)
-            self.rearrange(w)
+            if done:
+                w.write(x=x, y=y)
+                self.rearrange(w)
+            else:
+                w.x, w.y = before
             self.damage_window(w)
-        elif not done and filled:
+        if not done and filled:
             self.maximize(w, True)
 
     # ---- Alt+Tab ----
@@ -2156,6 +2277,7 @@ class Desktop:
                 return self.reply(i == 0)
 
     def press(self, x, y, mods=0, right=False):
+        self.show_overview(False)
         if self.switch:
             self.end_switch()
         if self.placing:
@@ -2201,6 +2323,10 @@ class Desktop:
             if w.holds(x, y):
                 break
         else:
+            if RIO and not right and y >= HEIGHT - 28:
+                for x0, x1, n in self.boxes:
+                    if x0 <= x < x1:
+                        return self.go(n)
             if right and RIO:
                 self.rio_menu(None, x, y)
                 menu = self.menus[0]            # what was chosen last is under the pointer
@@ -2715,6 +2841,7 @@ class Desktop:
 
     # ---- the keyboard ----
     def key(self, k):
+        self.show_overview(False)
         if self.mode and k == 27:
             return self.end_mode()
         if self.placing and not k & planpi.SUPER:
@@ -2751,12 +2878,15 @@ class Desktop:
                 n = (k - ord("0")) or 10
                 if not shift:
                     self.go(n)
+                    self.show_overview()        # also if it is this one: then it only says so
                 elif w:
                     self.send(w, n)
             elif k == ord("d"):
                 self.show_desktop() if shift else self.open_launcher()
             elif arrow:
                 self.go_beside(k)
+            elif k == 10:
+                start("/apps/term9.py")
             elif k == ord("r"):
                 self.place("Resize")
             elif k == ord("m"):
@@ -2775,6 +2905,8 @@ class Desktop:
                 self.close_menu()
             self.switch_key(k)
             return
+        if k == planpi.MENU:
+            return self.close_menu() if self.menus else self.menu_by_key()
         if self.menus:
             self.menu_key(k)
             return
@@ -2923,10 +3055,12 @@ class Desktop:
                 self.take_copied()
             if self.hint_until is not None and time.ticks_diff(time.ticks_ms(), self.hint_until) >= 0:
                 self.say("")
+            if self.overview is not None and time.ticks_diff(time.ticks_ms(), self.overview) >= 0:
+                self.show_overview(False)
             if self.ending:
                 self.look_ending()
             self.redraw()
-            events, new_text = screen.wait(seen, 1)
+            events, new_text = screen.wait(seen, 1 if self.overview is None else 0.2)
             if new_text and not events:
                 time.sleep(0.02)                # a program that prints a lot: show it in steps
             if new_text:

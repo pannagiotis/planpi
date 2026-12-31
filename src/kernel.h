@@ -4,7 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define PLANPI_VERSION "0.46"
+#define PLANPI_VERSION "0.48"
 #define PAGE_SIZE 4096u
 #define TIMER_HZ 100u
 
@@ -104,10 +104,11 @@ extern volatile bool raw_keys;               /* Ctrl-C is an ordinary key; Ctrl-
 enum { KEY_UP = 0x200000, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_HOME, KEY_END, KEY_PGUP, KEY_PGDN,
        KEY_DELETE, KEY_INSERT, KEY_F1, KEY_F11 = KEY_F1 + 10,
        KEY_RESIZED,                          /* no key: the window has another size, for a program that moves the cursor */
+       KEY_MENU,                             /* the one with a menu on it, or Shift+F10; only for the owner of the screen */
        KEY_SHIFT = 0x400000, KEY_CTRL = 0x800000,
        /* Only for the owner of the screen: Ctrl with H, I, J or M, which are Backspace, Tab
         * and Enter for others, Alt+F4, Alt+Tab (also for Super+Tab), KEY_ALT alone when Alt
-        * or Super is let go after it, Super with a letter, digit or arrow, and KEY_SUPER alone. */
+        * or Super is let go after it, Super with a letter, digit, arrow or Enter, and KEY_SUPER alone. */
        KEY_ALT = 0x1000000, KEY_SUPER = 0x2000000 };
 #define MAX_STAGES 8
 extern volatile int lent;                    /* pid that is about to get the keyboard */
@@ -134,11 +135,13 @@ size_t utf8_length(const char *s, size_t bytes);    /* in characters */
 /* ---- memory.c ---- */
 struct mem_stats { uint32_t total_pages, free_pages, heap_used, heap_size; };
 void memory_init(uint32_t multiboot_info);
-#define HEAP_BASE 0x40000000u
-#define HEAP_MAX  (128u << 20)
+#define HEAP_BASE 0xC0000000u                /* below: RAM, up to 2 GiB, and then the running program; above: devices */
+#define HEAP_MAX  (512u << 20)
 void *kmalloc(size_t n); /* 16-byte aligned; NULL when out of memory */
 void kfree(void *p);
 struct mem_stats memory_stats(void);
+char *pages_take(uint32_t count, bool must); /* in one piece, at the start of a page; NULL if there are none to spare */
+void pages_give(void *at, uint32_t count);
 bool memory_map_device(uint32_t at, size_t size); /* at the same address */
 
 /* Memory of a program: page tables of its own for these addresses. The rest of
@@ -146,12 +149,12 @@ bool memory_map_device(uint32_t at, size_t size); /* at the same address */
 #define USER_BASE  0x80000000u               /* code, which all share */
 #define USER_DATA  0x80400000u
 #define USER_HEAP  0x80800000u
-#define USER_HEAP_END 0x86800000u            /* 96 MiB; without "memory:" in its limits a program gets USER_USUAL */
+#define USER_HEAP_END 0xBC000000u            /* 952 MiB; without "memory:" in its limits a program gets USER_USUAL, or an eighth of the RAM */
 #define USER_USUAL (48u << 20)
-#define USER_STACK 0x86C00000u               /* its top; nothing is mapped below or above it */
+#define USER_STACK 0xBC400000u               /* its top; nothing is mapped below or above it */
 #define USER_STACK_SIZE (1u << 20)           /* scripts of pages need more than Python */
-#define USER_SCREEN 0x86C00000u              /* the buffer for the screen, if it owns that */
-#define USER_END   0x87C00000u
+#define USER_SCREEN 0xBC400000u              /* the buffer for the screen, if it owns that */
+#define USER_END   0xC0000000u
 struct user_space;
 struct user_space *user_space_new(size_t most); /* most: bytes of heap. NULL if out of memory */
 void user_space_free(struct user_space *s);
@@ -234,12 +237,13 @@ void task_stop(void);                        /* the current task, at the next sw
 uint32_t uptime_ticks(void);
 uint64_t uptime_us(void);
 
-/* ---- fs.c: tree of folders and files in RAM ----
+/* ---- fs.c: tree of folders and files, in RAM but for what is in large ones ----
  * Functions take absolute paths as produced by path_join. Data is copied in
  * and out, so callers never hold pointers into the tree. */
-#define PATH_CAP 256
-#define NAME_CAP 64
-enum { FS_NONE = -1, FS_DIR = -2 };
+#define PATH_CAP 1024
+#define NAME_CAP 256
+#define FS_LONGEST 0x7fff0000u               /* bytes in a file */
+enum { FS_NONE = -1, FS_DIR = -2, FS_DAMAGED = -3 };     /* the last only when reading: the disk doesn't give what was written there */
 bool path_join(const char *cwd, const char *path, char out[PATH_CAP]);
 int fs_stat(const char *path);               /* file size, FS_NONE or FS_DIR */
 char *fs_read(const char *path, size_t *size); /* kfree the result; NULL on failure */
@@ -254,7 +258,9 @@ void fs_touch(const char *path);             /* as if it had changed */
  * folder; 0 if there is no such path. Changes also wake those waiting for "activity". */
 uint32_t fs_changes(const char *path);
 int fs_replace(const char *path, const char *old, size_t old_size, const char *data, size_t size); /* 1 done, 0 not old, -1 failed */
-size_t fs_space(size_t *total);              /* free bytes */
+bool fs_resize(const char *path, size_t size);
+uint32_t fs_space(uint32_t *total);          /* free KiB */
+bool fs_room_waits(void);                    /* a disk that was full may have room after store_sync */
 bool fs_mkdir(const char *path);
 int fs_create(const char *path);             /* a new, empty file: 1 done, 0 it exists already, -1 failed */
 bool fs_remove_empty(const char *path);      /* a folder with nothing in it */
@@ -346,13 +352,15 @@ extern uint32_t disk_sectors;
 void disk_init(void);
 bool disk_read(uint32_t sector, void *to, uint32_t count);
 bool disk_write(uint32_t sector, const void *from, uint32_t count);
-bool disk_flush(void);
+bool disk_flush(bool wait);                  /* wait: nothing else runs meanwhile */
 extern enum store_state { STORE_NONE, STORE_UNUSABLE, STORE_ON, STORE_FAILED } store_state;
 bool store_load(void);
 void store_task(void *arg);
 void store_step(void);
 bool store_sync(void);
 bool store_saved(void);
+uint32_t blocks_spare_pages(void);           /* blocks.c: that only hold what is on the disk, too */
+bool blocks_give_back(void);
 uint32_t crc32(uint32_t crc, const void *data, size_t size);
 
 /* ---- limits.c: what a program may do, from the file /limits/<path of the program>, and from its space ---- */
@@ -421,6 +429,7 @@ uint32_t view_mtime(const struct view *v, const char *path);
 int view_owner(const struct view *v, const char *path);
 int view_read_at(const struct view *v, const char *path, size_t offset, char *to, size_t size);
 bool view_write(const struct view *v, const char *path, const char *data, size_t size, bool append);
+bool view_resize(const struct view *v, const char *path, size_t size);
 bool view_write_at(const struct view *v, const char *path, size_t offset, const char *data, size_t size);
 int view_replace(const struct view *v, const char *path, const char *old, size_t old_size, const char *data, size_t size);
 int view_create(const struct view *v, const char *path);

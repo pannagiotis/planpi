@@ -216,7 +216,7 @@ class SFTP:
                 about = attributes(r)
                 if raw in (b".", b".."):
                     continue
-                if not 0 < len(raw) < 64 or b"/" in raw or min(raw) < 32 or 127 in raw or raw in seen:
+                if not 0 < len(raw) < 256 or b"/" in raw or min(raw) < 32 or 127 in raw or raw in seen:
                     odd += 1
                     continue
                 size += len(raw) + 9

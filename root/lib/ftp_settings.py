@@ -2,6 +2,7 @@
 
     /ftp/settings       who may connect, and the ports
     /ftp/users/NAME     the password (not readable from it), the folder that this user sees, and whether files may be changed
+    /ftp/certificate    what it shows to others, so that they can encrypt; /ftp/key/key belongs to it, and is hidden from other programs
     /ftp/state/log      who came, and what they did
     /limits/bin/ftpd.py the folders that the server can reach at all: made from those of the users
 """
@@ -15,6 +16,7 @@ import settings
 from uhashlib import sha256
 
 SETTINGS, USERS, STATE, FILES = "/ftp/settings", "/ftp/users", "/ftp/state", "/ftp/files"
+CERTIFICATE, KEY = "/ftp/certificate", "/ftp/key/key"
 SERVER, LIMITS = "/bin/ftpd.py", "/limits/bin/ftpd.py"
 ROUNDS = 3000
 
@@ -138,7 +140,8 @@ def remove_user(name):
 
 
 def limit():
-    """The server gets the folders of its users and nothing else. It is started again if that changes."""
+    """The server gets the folders of its users and nothing else. It is started again if that changes, or its certificate."""
+    new = certificate()
     reads, writes = [], [STATE]
     for name in user_names():
         user = load(f"{USERS}/{name}")
@@ -146,10 +149,10 @@ def limit():
         for among in (reads, writes) if user.get("write") == "yes" else (reads,):
             if folder not in among:
                 among.append(folder)
-    text = (f"read: /lib /home/settings {SETTINGS} {USERS} {STATE} {' '.join(reads)}".rstrip() + f"\nwrite: {' '.join(writes)}\nnetwork: yes\n")
+    text = (f"read: /lib /home/settings {SETTINGS} {USERS} {STATE} {CERTIFICATE} /ftp/key {' '.join(reads)}".rstrip() + f"\nwrite: {' '.join(writes)}\nnetwork: yes\n")
     try:
         with open(LIMITS) as f:
-            if f.read() == text:
+            if f.read() == text and not new:
                 return
     except OSError:
         pass
@@ -158,6 +161,32 @@ def limit():
     if running():
         stop()
         start()
+
+
+# ---- encryption ----
+def certificate():
+    """Makes one, if there is none: signed by nobody else, so clients ask once whether it is the right one. Returns whether it did."""
+    if os.path.exists(CERTIFICATE) and os.path.exists(KEY):
+        return False
+    import _tls
+    made, key = _tls.make_certificate("planpi")
+    os.makedirs("/ftp/key", exist_ok=True)
+    planpi.replace(KEY, None, key)
+    planpi.replace(CERTIFICATE, None, made)
+    return True
+
+
+def fingerprint(path=CERTIFICATE):
+    """As clients show it; "" if there is none."""
+    try:
+        with open(path, "rb") as f:
+            return readable(sha256(f.read()).digest())
+    except OSError:
+        return ""
+
+
+def readable(digest):
+    return ":".join(["%02X" % b for b in digest])
 
 
 # ---- the server ----
@@ -170,8 +199,7 @@ def start():
     """Now, and whenever Plan Π starts."""
     for folder in STATE, FILES, USERS:
         os.makedirs(folder, exist_ok=True)
-    if not os.path.exists(LIMITS):
-        limit()                                     # never without them
+    limit()                                         # never without them
     settings.change("ftp", "on")
     if not running():
         planpi.spawn(SERVER)

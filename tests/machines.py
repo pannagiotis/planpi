@@ -611,7 +611,7 @@ def hostile(a, b, key, port):
         ("no version", [{"do": "hello"}, {"do": "nothing"}, {"do": "set"}]),
         ("no json", [b"\xff\xfe{{{\n"]), ("a list", [b"[1,2]\n"]), ("a number for do", [{"do": 5, "path": 5}]), ("deep", [b"[" * 100000]),
         ("up", [{"do": "folder", "path": "W/../../etc"}]), ("dots", [{"do": "folder", "path": "W/.."}]), ("hidden", [{"do": "folder", "path": "W/.x"}]),
-        ("empty", [{"do": "folder", "path": "W//x"}]), ("absolute", [{"do": "folder", "path": "/home/settings"}]), ("long", [{"do": "folder", "path": "W/" + "x" * 70}]),
+        ("empty", [{"do": "folder", "path": "W//x"}]), ("absolute", [{"do": "folder", "path": "/home/settings"}]), ("long", [{"do": "folder", "path": "W/" + "x" * 300}]),
         ("too deep", [{"do": "folder", "path": "W" + "/x" * 12}]),
         ("path of a file", [{"do": "file", "path": "W/../../settings", "at": 0, "new": True, "last": True}]),
         ("contents as a file", [{"do": "file", "path": "W/contents", "at": 0, "new": True, "last": True}]),

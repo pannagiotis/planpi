@@ -136,8 +136,8 @@ These are silently different:
 
 | | |
 |---|---|
-| memory of one program | 32 MiB. After a `MemoryError`, large objects that are no longer used are now and then kept a little longer |
+| memory of one program | 48 MiB, or an eighth of the RAM if that is more. After a `MemoryError`, large objects that are no longer used are now and then kept a little longer |
 | recursion | about 1000 calls, not adjustable |
 | connections of one program | 16; 48 for all |
-| all files together | a quarter of the computer's RAM |
-| a file name; a whole path | 63 characters; 255 characters |
+| all files together | [the disk](README.md#disk); without one, a quarter of the computer's RAM |
+| a file name; a whole path; a file | 255 bytes (127 Greek letters); 1023 bytes; 2 GB |

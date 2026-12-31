@@ -11,7 +11,7 @@
 #include <unistd.h>
 #include "node.h"
 
-#define SECTORS 8192
+#define SECTORS 16384
 static struct shared {
     uint8_t disk[SECTORS * 512];
     uint32_t committed, trying, found, crashes, compactions, boots;
@@ -24,11 +24,16 @@ void planpi_strlcpy(char *d, const char *s, size_t cap) {
     memmove(d, s, n);
     d[n] = 0;
 }
+static void meanwhile(void);                    /* what programs do while a save waits */
 void *kmalloc(size_t n) { return malloc(n); }
 void kfree(void *p) { free(p); }
 void kprintf(const char *fmt, ...) { if (getenv("LOUD")) { va_list ap; va_start(ap, fmt); vprintf(fmt, ap); va_end(ap); } }
 void console_color(uint8_t c) { (void)c; }
-struct mem_stats memory_stats(void) { return (struct mem_stats){ 16384, 8192, 0, 0 }; }
+/* So little RAM that most blocks of large files aren't in it, and that small files need blocks, too. */
+struct mem_stats memory_stats(void) { return (struct mem_stats){ 1200, 600, 0, 0 }; }
+char *pages_take(uint32_t count, bool must) { return must || rand() % 4 ? memset(malloc(count * PAGE_SIZE), 0xAA, count * PAGE_SIZE) : NULL; }
+void pages_give(void *at, uint32_t count) { free(at); }
+void task_sleep(uint32_t ms) { if (rand() % 3 == 0) meanwhile(); }
 void preempt_disable(void) { }
 void preempt_enable(void) { }
 uint32_t uptime_ticks(void) { return 0; }
@@ -48,10 +53,10 @@ static long until_crash;
 void disk_init(void) { disk_sectors = SECTORS; }
 
 static void crash(void) {
-    int how = rand() % 3;                       /* all lost, a part in any order, a beginning */
+    int how = rand() % 4;                       /* all lost, a part in any order, a beginning, an end */
     uint32_t some = cached ? rand() % (cached + 1) : 0;
     for (uint32_t i = 0; i < cached; i++) {
-        if (how == 0 || (how == 1 && rand() % 2) || (how == 2 && i > some)) continue;
+        if (how == 0 || (how == 1 && rand() % 2) || (how == 2 && i > some) || (how == 3 && i < some)) continue;
         memcpy(shared->disk + cache[i].sector * 512, cache[i].data, 512);
     }
     shared->crashes++;
@@ -77,8 +82,17 @@ bool disk_write(uint32_t sector, const void *from, uint32_t count) {
     return true;
 }
 
-bool disk_flush(void) {
+bool disk_flush(bool wait) {
     if (until_crash-- <= 0) crash();
+    uint32_t n = cached;
+    if (!wait && rand() % 3 == 0) meanwhile();  /* what is written now may be on the disk or not, but no harm is done if it isn't */
+    if (cached > n) {
+        for (uint32_t i = 0; i < n; i++) memcpy(shared->disk + cache[i].sector * 512, cache[i].data, 512);
+        memmove(cache, cache + n, (cached - n) * sizeof *cache);
+        cached -= n;
+        if (until_crash-- <= 0) crash();
+        return true;
+    }
     for (uint32_t i = 0; i < cached; i++) memcpy(shared->disk + cache[i].sector * 512, cache[i].data, 512);
     cached = 0;
     if (until_crash-- <= 0) crash();
@@ -86,6 +100,7 @@ bool disk_flush(void) {
 }
 
 /* ---- one life of the computer ---- */
+static bool damaged;
 static uint32_t state(const struct node *dir) {
     bool in_windows = !strcmp(dir->name, "windows");
     uint32_t sum = 1;
@@ -93,7 +108,13 @@ static uint32_t state(const struct node *dir) {
         if (in_windows && !fs_window_lasts(n)) continue;    /* a program's: must not be there after a restart */
         sum = crc32(sum, n->name, strlen(n->name) + 1);
         sum = crc32(sum, &n->dir, 1);
-        sum = crc32(sum, n->data, n->size);
+        if (n->body) {
+            char *all = malloc(n->size + 1);
+            if (!body_read(n->body, 0, all, n->size) && !damaged) _exit(7);
+            sum = crc32(sum, all, n->size);
+            free(all);
+        } else sum = crc32(sum, n->data, n->size);
+        sum = crc32(sum, &n->size, 4);
         uint32_t below = state(n);
         sum = crc32(sum, &below, 4);
     }
@@ -108,18 +129,22 @@ static void random_path(char *out) {
 
 static void change_something(void) {
     char a[PATH_CAP], b[PATH_CAP];
-    static char data[200000];
+    static char data[400000];
     random_path(a);
     random_path(b);
     size_t size = rand() % 20 ? (size_t)rand() % 2000 : (size_t)rand() % sizeof data;
-    memset(data, rand(), size);
-    switch (rand() % 9) {
+    if (rand() % 4) memset(data, rand(), size);
+    else for (size_t i = 0; i < size; i++) data[i] = rand();
+    switch (rand() % 12) {
     case 0: case 1: fs_mkdir(a); break;
     case 2: case 3: fs_write(a, data, size, false); break;
     case 4: fs_write(a, data, size % 100, true); break;
     case 5: fs_rename(a, b); break;
     case 6: fs_remove(a); break;
     case 7: fs_write_at(a, rand() % 3000, data, size % 500); break;
+    case 9: fs_write_at(a, rand() % 500000, data, size); break;
+    case 10: fs_resize(a, rand() % (rand() % 2 ? 500000 : 3000)); break;
+    case 11: fs_write(a, data, size, true); break;
     case 8:                                     /* a window, of a program or not */
         fs_mkdir("/windows");
         sprintf(a, "/windows/%c", 'a' + rand() % 5);
@@ -131,10 +156,28 @@ static void change_something(void) {
     }
 }
 
+static bool saving;
+static uint32_t between[200], states;           /* what the files were like at some moment of this save */
+static void meanwhile(void) {
+    if (!saving) return;
+    for (int i = rand() % 3; i >= 0; i--) change_something();
+}
+/* Called when a batch is formed: the files are saved as they are now. */
+void batch_formed(void) { shared->trying = state(&fs_root); }
+
+static void check_room(void) {                  /* no block is lost, or used twice */
+    uint32_t named = 0;
+    void count(struct node *d) { for (struct node *n = d->children; n; n = n->next) { count(n); if (n->body) for (uint32_t i = 0; i < n->body->count; i++) named += n->body->b[i].at != 0; } }
+    count(&fs_root);
+    if (named + blocks_free + blocks_waiting != blocks_total) { printf("%u named, %u free, %u waiting, of %u\n", named, blocks_free, blocks_waiting, blocks_total); fflush(stdout); _exit(8); }
+}
+
 static void life(unsigned seed, bool damage) {
     srand(seed);
+    damaged = damage;
     until_crash = rand() % 4 ? rand() % 3000 : rand() % 30;
     store_load();
+    fs_settle(&fs_root);
     shared->boots++;
     shared->found = state(&fs_root);
     if (store_state != STORE_ON) { if (!damage) _exit(3); _exit(0); }
@@ -145,9 +188,13 @@ static void life(unsigned seed, bool damage) {
     for (;;) {
         for (int i = rand() % 12; i >= 0; i--) change_something();
         shared->trying = state(&fs_root);
+        saving = true;
         store_step();
+        saving = false;
+        check_room();
         if (store_state != STORE_ON) _exit(6);
-        if (store_saved()) { shared->committed = shared->trying; shared->have_committed = true; }
+        shared->committed = shared->trying;     /* as of batch_formed; programs may have changed more since */
+        shared->have_committed = true;
     }
 }
 

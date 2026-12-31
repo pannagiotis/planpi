@@ -12,7 +12,7 @@ import planpi
 import plumbing
 import settings
 from choosing import choose
-from editing import Text, character, ctrl, shown
+from editing import Text, character, ctrl, language, shown
 from panes import NAME, PHRASE, Body, Pointer, decode, is_command, quoted
 from saving import failure, stamp
 from window import Window, change, dialog
@@ -145,7 +145,7 @@ class Pane:
             words = words.replace("$file", quoted(path)).replace("$folder", quoted(self.folder()))
         self.bar = Bar(self.box.add("page", "bar", x=0, y=0, width=0, height=BAR, background=BLUE, act="Run or open", menu=MENU), words, name)
         self.body = Body(self.box.add("page", "text", x=0, y=BAR, width=0, height=0, background=PAPER, act="Run or open", menu=MENU), text)
-        self.body.highlighting = kind == "file" and bool(path) and path.endswith(".py")
+        self.body.highlighting = language(path) if kind == "file" else ""
         self.told = None, None                  # the texts that are in the files "tag" and "body"
         self.files = 0, 0
         self.due = time.ticks_ms()              # when they are to be written; None: they are right
@@ -233,7 +233,7 @@ class Pane:
             return True
         self.path = path
         self.bar.rename(path)
-        self.body.highlighting = path.endswith(".py")
+        self.body.highlighting = language(path)
         self.body.quotes = [""]
         self.body.changed = False
         self.app.say("Saved")

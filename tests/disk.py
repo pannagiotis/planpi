@@ -1,14 +1,163 @@
 """Files that survive a restart: in QEMU, with a disk image."""
-import os, re, subprocess, sys, tempfile, time
+import os, re, struct, subprocess, sys, tempfile, time, zlib
 
 from smoke import VM, check
 
 TOOL = os.path.join(os.path.dirname(__file__), "..", "tools", "disk.py")
 
 
+def old_image(path, size, files):
+    """A disk as versions until 0.47 made it: both halves take all of it, and names have 64 bytes. files: {path: data, or None for a folder}"""
+    half, ids, data = (size // 512 - 8) // 2, {"": 0}, b""
+    for name, content in files.items():
+        ids[name] = len(ids)
+        folder, _, last = name.rpartition("/")
+        data += struct.pack("<5I64s", ids[name], ids[folder], 2 if content is None else 1, len(content or b""), 1700000000, last.encode()) + (content or b"")
+        data += bytes(-len(data) % 4)
+    def signed(b): return b + struct.pack("<I", zlib.crc32(b))
+    with open(path, "wb") as f:
+        f.truncate(size)
+        f.write(b"planpi disk 1\n%d" % half)
+        f.seek(8 * 512)
+        f.write(signed(struct.pack("<3I", 0x464C4148, 5, half)))
+        f.seek(9 * 512)
+        f.write(signed(struct.pack("<5I", 0x48435442, 5, 1, len(data), zlib.crc32(data))))
+        f.seek(10 * 512)
+        f.write(data)
+
+
+def large_files(kernel, tmp):
+    """Contents that are on the disk, in blocks; and disks of earlier versions."""
+    image = os.path.join(tmp, "large.img")
+    def tool(what): return subprocess.run([sys.executable, TOOL, image, what], capture_output=True, text=True)
+    old = {"/home": None, "/home/one.txt": b"from before", "/home/large": bytes(range(256)) * 2000, "/home/folder": None, "/home/folder/" + "x" * 63: b"long"}
+
+    for grown in False, True:
+        old_image(image, 64 << 20, old)
+        check("disk: the tool reads the old kind", "one.txt" in tool("list").stdout and "512000  /home/large" in tool("list").stdout, tool("list"))
+        if grown:
+            os.truncate(image, 256 << 20)
+        vm = VM(kernel, "64M", disk=image)
+        try:
+            vm.put("/home/look.py", "import os\nprint(open('/home/one.txt').read(), open('/home/large', 'rb').read() == bytes(range(256)) * 2000, open('/home/folder/' + 'x' * 63).read(), os.statvfs('/')[2] // 1024)\n")
+            out = vm.run("python /home/look.py")
+            check(f"disk: an old one is read{', and has more room when it was made larger' if grown else ''}", "from before True long" in out and (int(out.split("long ")[1].split()[0]) > 100) == grown, out)
+            vm.run("write /home/new.txt new")
+            vm.run("sync")
+        finally:
+            vm.close()                          # without a word
+        with open(image, "rb") as f:
+            check("disk: and is of the new kind then", f.read(14) == b"planpi disk 2\n")
+        vm = VM(kernel, "64M", disk=image)
+        try:
+            out = vm.run("python /home/look.py") + vm.run("cat /home/new.txt")
+            check("disk: with all that was there", "from before True long" in out and "\nnew" in out, out)
+        finally:
+            vm.close()
+        check("disk: whole", "whole" in tool("check").stdout, tool("check"))
+
+    vm = VM(kernel, "64M", disk=image)
+    try:
+        vm.put("/home/make.py", """
+import os, planpi, time
+b = bytes([i * 7 % 256 for i in range(65537)]) * 16
+def piece(i): return b[i * 1000:] + b[:i * 1000]
+with open('/home/huge', 'wb') as f:
+    for i in range(100): f.write(piece(i))
+planpi.sync()
+with open('/home/huge', 'r+b') as f:
+    f.seek(len(b) * 37 + 5); f.write(b'here')
+    f.seek(len(b) * 37)
+    x = f.read(12)
+    f.truncate(len(b) * 75 + 10)
+    f.seek(len(b) * 80); f.write(b'end')
+with open('/home/huge', 'ab') as f: f.write(b'!')
+print('MADE', x[5:9] == b'here', os.stat('/home/huge').st_size == len(b) * 80 + 4)
+name = 'ω' * 127
+open('/home/' + name, 'w').write('long name')
+try: open('/home/' + name + 'xx', 'w'); print('too long?')
+except OSError as e: print('REFUSED')
+path = '/home/deep'
+for i in range(480): path += '/d'; os.makedirs(path)
+open(path + '/f', 'w').write('at the end')
+os.rename('/home/deep', '/home/deeper')
+print('DEEP', open('/home/deeper' + path[10:] + '/f').read())
+planpi.sync()
+""")
+        vm.put("/home/see.py", """
+import os
+b = bytes([i * 7 % 256 for i in range(65537)]) * 16
+def piece(i): return b[i * 1000:] + b[:i * 1000]
+good = 0
+with open('/home/huge', 'rb') as f:
+    for i in range(80):
+        x = f.read(len(b)); y = piece(i) if i < 75 else piece(75)[:10] + bytes(len(b) - 10) if i == 75 else bytes(len(b))
+        if i == 37: y = y[:5] + b'here' + y[9:]
+        good += x == y
+    print('SEEN', good, f.read())
+print(open('/home/' + 'ω' * 127).read(), open('/home/deeper' + '/d' * 480 + '/f').read())
+""")
+        out = vm.run("python /home/make.py")
+        check("disk: a file larger than the memory, changed in the middle, cut and continued", "MADE True True" in out, out)
+        check("disk: names of 254 bytes, not of 256", "REFUSED" in out and "too long?" not in out, out)
+        check("disk: folders 480 deep", "DEEP at the end" in out, out)
+        out = vm.run("df")
+        check("disk: df knows, and that what was skipped takes no room", re.search(r"7\d\.\d MB used", out), out)
+        vm.put("/home/going.py", "b = b'z' * 1000000\nf = open('/home/going', 'wb')\nwhile True: f.write(b)\n")
+        vm.send("python /home/going.py")
+        time.sleep(3)
+    finally:
+        vm.close()                              # in the middle of writing
+    check("disk: whole after the power went while a large file was written", "whole" in tool("check").stdout, tool("check"))
+    vm = VM(kernel, "64M", disk=image)
+    try:
+        out = vm.run("python /home/see.py")
+        check("disk: all of the large file is there, after a restart", "SEEN 80 b'end!'" in out and "long name at the end" in out, out)
+        out = vm.run("ls /home")
+        check("disk: and what was written until then of the other", re.search(r"\d{7,}  going", out), out)
+        vm.put("/home/full.py", """
+import os, planpi
+os.remove('/home/going')
+b, n = b'f' * 1000000, 0
+try:
+    with open('/home/full', 'wb') as f:
+        while True: f.write(b); n += 1
+except OSError as e: print('FULL', e.errno, n > 10)
+open('/home/small', 'w').write('still room for small ones')
+os.remove('/home/full')
+with open('/home/full', 'wb') as f:
+    for i in range(n - 5): f.write(b)
+print('AGAIN', os.stat('/home/full').st_size == (n - 5) * 1000000, open('/home/small').read())
+os.remove('/home/full')
+planpi.sync()
+""")
+        vm.send("python /home/full.py")
+        out = vm.wait("still room", 120) + vm.prompt()
+        check("disk: full, and what was deleted can be used again at once", "FULL 28 True" in out and "AGAIN True" in out, out)
+        vm.run("sync")
+        vm.send("poweroff")
+        vm.p.wait(20)
+    finally:
+        vm.close()
+    # One byte of a block changes: that is noticed.
+    with open(image, "r+b") as f:
+        place = f.read().find(bytes(i * 7 % 256 for i in range(1000, 1200)))
+        f.seek(place)
+        f.write(b"?")
+    check("disk: the tool finds a damaged file", tool("check").stdout == "damaged: /home/huge\n", tool("check"))
+    vm = VM(kernel, "64M", disk=image)
+    try:
+        out = vm.run("python /home/see.py") + vm.run("cat /home/small")
+        check("disk: Plan Π gives an error instead of wrong bytes, and all others are fine", re.search("Errno 5|EIO", out) and "still room" in out, out)
+    finally:
+        vm.close()
+
+
 def main(kernel):
     with tempfile.TemporaryDirectory() as tmp:
         use(kernel, tmp)
+    with tempfile.TemporaryDirectory() as tmp:
+        large_files(kernel, tmp)
 
 
 def use(kernel, tmp):
@@ -88,7 +237,7 @@ def use(kernel, tmp):
     with Boot() as vm:
         out = vm.run("cat /home/b.txt") + vm.run("ls /home")
         with open(image, "rb") as f:
-            check("disk: one with another name in its label gets the new one", f.read(512) == label and label.startswith(b"planpi disk 1\n"), label[:30])
+            check("disk: one with another name in its label gets the new one", f.read(512) == label and label.startswith(b"planpi disk 2\n"), label[:30])
         check("disk: files are there after a restart", "first" in out and "a.txt" not in out and re.search(r" 0  empty", out), out)
         vm.put("/look.py", "import os\nprint(open('/home/big', 'rb').read() == bytes(range(256)) * 8000, open('/home/deep/er/é ü.txt').read() == 'ünï')")
         out = vm.run("python /look.py")
@@ -132,7 +281,7 @@ print('done', sum(len(open('/m/%d' % i).read()) for i in range(0, 3000, 3)))
 
     # Too little memory for the files: nothing on the disk may change.
     before = open(image, "rb").read()
-    with Boot("10M") as vm:
+    with Boot("12M") as vm:
         out = vm.boot
         check("disk: left alone without enough memory", "NOT saved" in out, out)
         vm.run("write /x.txt x")
@@ -142,7 +291,7 @@ print('done', sum(len(open('/m/%d' % i).read()) for i in range(0, 3000, 3)))
 
     # A newer kernel's programs replace only those that weren't changed.
     other = os.path.join(tmp, "root")
-    subprocess.run(["cp", "-r", "root", other], check=True)
+    subprocess.run(["cp", "-rL", "root", other], check=True)        # L: a copy also where root is a link; the next lines change it
     open(other + "/bin/hello.py", "w").write("print('hello 2')\n")
     open(other + "/bin/primes.py", "w").write("print('primes 2')\n")
     open(other + "/bin/new.py", "w").write("print('new')\n")

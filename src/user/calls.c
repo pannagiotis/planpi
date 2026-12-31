@@ -152,6 +152,7 @@ char *fs_list(const char *path) {
         cap = size + 256;
     }
 }
+bool fs_resize(const char *path, size_t size) { return call(CALL_RESIZE, path, size); }
 bool fs_write(const char *path, const char *data, size_t size, bool append) { return call(CALL_WRITE, path, data, size, append); }
 bool fs_write_at(const char *path, size_t offset, const char *data, size_t size) { return call(CALL_WRITE_AT, path, offset, data, size); }
 int fs_replace(const char *path, const char *old, size_t old_size, const char *data, size_t size) {
@@ -165,7 +166,7 @@ bool fs_mkdir_owned(const char *path, int owner) { (void)owner; return fs_mkdir(
 bool fs_remove(const char *path) { return call(CALL_REMOVE, path); }
 bool fs_remove_empty(const char *path) { return call(CALL_REMOVE_EMPTY, path); }
 bool fs_rename(const char *from, const char *to) { return call(CALL_RENAME, from, to); }
-size_t fs_space(size_t *total) { return call(CALL_SPACE, total); }
+uint32_t fs_space(uint32_t *total) { return call(CALL_SPACE, total); }
 
 /* ---- far.c ---- */
 bool far_serve(const char *name, bool writable, int only) { return call(CALL_FAR_SERVE, name, writable, only); }

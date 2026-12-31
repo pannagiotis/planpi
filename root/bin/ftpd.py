@@ -2,12 +2,13 @@
 
 Only the addresses in /ftp/settings may connect: others are cut off before they are sent anything. Then a user of
 /ftp/users and their password are needed. The server itself runs with the limits in /limits/bin/ftpd.py, in user mode:
-it can't reach any files but those of its users. Only passive connections: this computer never connects to others."""
+it can't reach any files but those of its users. Who asks for it (AUTH TLS) gets an encrypted connection. Only passive connections: this computer never connects to others."""
 import os
 import select
 import sys
 import time
 
+import _tls
 import ftp_settings as ftp
 import planpi
 from errno import EAGAIN, ENOENT
@@ -20,7 +21,7 @@ LOGIN_TIME, IDLE_TIME, DATA_TIME = 60, 600, 60      # seconds
 LOG = ftp.STATE + "/log"
 ENOSPC = 28
 MONTHS = "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
-BEFORE_LOGIN = "USER", "PASS", "QUIT", "FEAT", "SYST", "NOOP", "OPTS", "HELP", "AUTH"
+BEFORE_LOGIN = "USER", "PASS", "QUIT", "FEAT", "SYST", "NOOP", "OPTS", "HELP", "AUTH", "PBSZ", "PROT"
 
 
 def now():
@@ -44,10 +45,20 @@ def would_wait(e):
     return e.errno == EAGAIN
 
 
+def now_or_wait(result):
+    """What came or went; encrypted connections say None where others raise an error, if it would have to wait."""
+    if result is None:
+        raise OSError(EAGAIN)
+    return result
+
+
 class Session:
     def __init__(self, server, s, ip):
         self.server, self.s, self.ip = server, s, ip
         s.settimeout(0)
+        self.here = s.getsockname()[0]
+        self.secret = self.greeting = False         # whether commands are encrypted; whether that is being agreed on
+        self.files_secret = self.data_greeting = False      # the same for the files
         self.got, self.out = b"", b""               # an unfinished line; answers still to be sent
         self.name = self.user = None                # user: from its file, after the password
         self.cwd, self.rest, self.old = "/", 0, None
@@ -67,17 +78,23 @@ class Session:
     def send(self):
         while self.out:
             try:
-                self.out = self.out[self.s.send(self.out):]
+                self.out = self.out[now_or_wait(self.s.send(self.out)):]
             except OSError as e:
                 if would_wait(e):
                     return
                 raise
         if self.ending:
             self.close()
+        elif self.greeting and not self.secret:     # they know that we agree
+            self.s, self.secret, self.got = _tls.serve(self.s, self.server.identity), True, b""     # what came before may be from somebody else
+
+    def greet(self):
+        """Goes on with it, when something has arrived."""
+        self.greeting = not self.s.handshake()
 
     def receive(self):
         try:
-            data = self.s.recv(4096)
+            data = now_or_wait(self.s.recv(4096))
         except OSError as e:
             if would_wait(e):
                 return
@@ -89,7 +106,7 @@ class Session:
 
     def commands(self):
         """Those that have arrived; one at a time, and none while files are on their way, but ABOR and QUIT."""
-        while self.s and not self.ending and time.ticks_diff(time.ticks_ms(), self.hold) >= 0:
+        while self.s and not self.ending and not self.greeting and time.ticks_diff(time.ticks_ms(), self.hold) >= 0:
             line, end, rest = self.got.partition(b"\n")
             if not end:
                 if len(self.got) > MAX_LINE:
@@ -149,7 +166,10 @@ class Session:
         if ".." in parts:                           # normpath leaves none; if it ever did, this would matter
             raise PermissionError(1, "outside")
         home = self.user["folder"].rstrip("/")
-        return shown, (home + "/" + "/".join(parts)).rstrip("/") or "/"
+        real = (home + "/" + "/".join(parts)).rstrip("/") or "/"
+        if (real + "/").startswith("/ftp/key/"):    # not even who sees all of Plan Π
+            raise PermissionError(1, "the key")
+        return shown, real
 
     def may_write(self):
         if self.user.get("write") != "yes":
@@ -161,6 +181,8 @@ class Session:
     def do_USER(self, name):
         if self.user:
             return self.answer(530, "Already somebody")
+        if self.server.strict and not self.secret:
+            return self.answer(530, "Only encrypted: AUTH TLS")
         self.name = name[:40]
         self.answer(331, "And the password")
 
@@ -171,7 +193,7 @@ class Session:
         if ftp.right_password(user, password) and user.get("folder", "").startswith("/"):
             self.user = user
             self.server.failures.pop(self.ip, None)
-            log(self.ip, f"{self.name} came")
+            log(self.ip, f"{self.name} came" + (", encrypted" if self.secret else ""))
             return self.answer(230, "Welcome")
         count = self.server.failures.get(self.ip, (0, 0))[0] + 1
         if len(self.server.failures) > 200:
@@ -183,8 +205,28 @@ class Session:
         self.name = None
         self.ending = count >= MAX_FAILURES
 
-    def do_AUTH(self, _):
-        self.answer(502, "There is no encryption here")
+    # ---- encryption (RFC 4217) ----
+    def do_AUTH(self, a):
+        if self.secret:
+            return self.answer(503, "It is encrypted already")
+        if not self.server.identity:
+            return self.answer(502, "There is no encryption here")
+        if a.upper() not in ("TLS", "TLS-C", "SSL"):
+            return self.answer(504, "Only TLS")
+        self.user = self.name = None
+        self.answer(234, "Encrypted from now on")
+        self.greeting = True                        # send() begins with it when this answer has gone
+
+    def do_PBSZ(self, _):
+        self.answer(200, "PBSZ=0") if self.secret else self.answer(503, "AUTH TLS first")
+
+    def do_PROT(self, a):
+        if not self.secret:
+            return self.answer(503, "AUTH TLS first")
+        if a.upper() not in ("P", "C") or a.upper() == "C" and self.server.strict:
+            return self.answer(534 if a.upper() == "C" else 536, "Files only encrypted: PROT P")
+        self.files_secret = a.upper() == "P"
+        self.answer(200, "Files encrypted" if self.files_secret else "Files not encrypted")
 
     def do_QUIT(self, _):
         self.answer(221, "Goodbye")
@@ -199,7 +241,7 @@ class Session:
     def do_MODE(self, a): self.answer(200 if a.upper() == "S" else 504, "Streams only")
     def do_TYPE(self, a): self.answer(200 if a[:1].upper() in ("A", "I", "L") else 504, "Files are sent as they are")
     def do_OPTS(self, a): self.answer(200 if a.upper().startswith("UTF8") else 501, "UTF-8, always")
-    def do_FEAT(self, _): self.answer(211, "It can", "UTF8", "PASV", "EPSV", "SIZE", "MDTM", "REST STREAM", "TVFS", "MLST type*;size*;modify*;")
+    def do_FEAT(self, _): self.answer(211, "It can", *(("AUTH TLS", "PBSZ", "PROT") if self.server.identity else ()), "UTF8", "PASV", "EPSV", "SIZE", "MDTM", "REST STREAM", "TVFS", "MLST type*;size*;modify*;")
     def do_STAT(self, _): self.answer(211, "Use LIST")
     def do_PORT(self, _): self.answer(502, "Only passive connections: PASV")
     do_EPRT = do_PORT
@@ -294,7 +336,7 @@ class Session:
         port = self.listen()
         if port is None:
             return self.answer(425, "All ports are in use")
-        ip = self.s.getsockname()[0]
+        ip = self.here
         if self.ip == "10.0.2.2" and ip.startswith("10.0.2."):
             ip = "127.0.0.1"                        # the computer that runs QEMU, which leads its own ports to here
         elif self.server.address:
@@ -322,6 +364,10 @@ class Session:
         if not self.listener:
             job.end(False)
             return self.answer(425, "PASV first")
+        if self.server.strict and not self.files_secret:
+            job.end(False)
+            self.drop_data()
+            return self.answer(522, "Files only encrypted: PROT P")
         self.job, job.since = job, now()
         self.answer(150, "Here it comes" if job.sends else "Send it")
 
@@ -344,11 +390,21 @@ class Session:
                     log(ip, "refused: tried to take over a file connection")
                     return
                 s.settimeout(0)
-                self.data = s
+                self.data = _tls.serve(s, self.server.identity) if self.files_secret else s
+                self.data_greeting = self.files_secret
                 self.listener.close()
                 self.listener = None
+            if self.data_greeting:
+                if not self.data.handshake():
+                    if now() - job.since > DATA_TIME // 2:
+                        self.drop_data()
+                        self.answer(425, "There was no encrypted connection for the file")
+                    return
+                self.data_greeting = False
             for _ in range(8):                      # then it is somebody else's turn
                 if not job.step(self.data):
+                    if self.files_secret and job.sends:
+                        self.data.end()             # else they can't know that it is complete
                     self.job = None
                     self.data.close()
                     self.data = None
@@ -462,7 +518,7 @@ class Sending:
             if not data:
                 return False
             self.data = memoryview(data)
-        self.data = self.data[s.send(self.data):]
+        self.data = self.data[now_or_wait(s.send(self.data)):]
         return True
 
     def end(self, ok):
@@ -486,7 +542,7 @@ class Receiving:
             self.f.seek(min(start, os.stat(path).st_size))
 
     def step(self, s):
-        data = s.recv(PIECE)
+        data = now_or_wait(s.recv(PIECE))
         if data:
             self.f.write(data)
         return bool(data)
@@ -503,6 +559,12 @@ class Receiving:
 class Server:
     def __init__(self):
         self.sessions, self.failures, self.refused = [], {}, {}
+        try:
+            with open(ftp.CERTIFICATE, "rb") as f, open(ftp.KEY, "rb") as key:
+                self.identity = _tls.Identity(f.read(), key.read())
+        except OSError:
+            self.identity = None                    # Plan Π was changed since: ftp on makes one
+            log("ftpd", 'there is no encryption yet: "sudo ftp on" makes a certificate')
         self.read_settings()
         self.users_seen = changes(ftp.USERS)
         self.s = socket()
@@ -512,6 +574,7 @@ class Server:
     def read_settings(self):
         self.seen, now = changes(ftp.SETTINGS), ftp.load()
         self.among = ftp.networks(now.get("allow", ""))
+        self.strict = now.get("tls") == "only"
         port = now.get("port", "")
         self.port = int(port) if port.isdigit() and 0 < int(port) < 65536 else 21
         first, _, last = now.get("passive", "").partition("-")
@@ -551,7 +614,7 @@ class Server:
         users = changes(ftp.USERS)
         for x in self.sessions[:]:
             quiet = now() - x.seen
-            if not ftp.allowed(x.ip, self.among) or users != self.users_seen or not x.job and quiet > IDLE_TIME or not x.user and now() - x.begun > LOGIN_TIME:
+            if not ftp.allowed(x.ip, self.among) or self.strict and x.user and not x.secret or users != self.users_seen or not x.job and quiet > IDLE_TIME or not x.user and now() - x.begun > LOGIN_TIME:
                 x.close()
         self.users_seen = users
         return True
@@ -577,7 +640,7 @@ class Server:
             for x in self.sessions:
                 poll.register(x.s, (select.POLLIN if len(x.got) <= MAX_LINE else 0) | (select.POLLOUT if x.out else 0))
                 if x.job:
-                    poll.register(x.data or x.listener, select.POLLOUT if x.data and x.job.sends else select.POLLIN)
+                    poll.register(x.data or x.listener, select.POLLOUT if x.data and x.job.sends and not x.data_greeting else select.POLLIN)
             ready = {id(item[0]): item[1] for item in poll.poll(500)}
             if id(self.s) in ready:
                 self.s.settimeout(0)
@@ -589,7 +652,7 @@ class Server:
             for x in self.sessions:
                 try:
                     if x.s and ready.get(id(x.s), 0) & ~select.POLLOUT:
-                        x.receive()
+                        x.greet() if x.greeting and x.secret else x.receive()
                     if x.s:
                         x.commands()
                     if x.s and x.job:
@@ -611,11 +674,11 @@ class Server:
 
 def limited():
     """Whether the kernel limits this program."""
-    try:
-        os.listdir("/limits")
+    try:                                        # a folder that it can't see says nothing: a user may have all of /
+        with open(f"/proc/{os.getpid()}/status") as f:
+            return "rights: limited" in f.read()
+    except OSError:
         return False
-    except PermissionError:
-        return True
 
 
 if __name__ == "__main__":

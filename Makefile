@@ -2,9 +2,12 @@ BUILD  := build
 BUNDLE := $(BUILD)/bundle.o
 KERNEL := $(BUILD)/planpi.elf
 OBJCOPY ?= objcopy
-MEM    ?= 256M
+MEM    ?= 512M
 QEMU   ?= qemu-system-i386
 DISK   ?= disk.img
+# How large it is made. The file on your computer only takes what is really in it. One that is smaller grows, with all that it has.
+DISK_SIZE ?= 4G
+OLD_DISK = $(DISK:.img=)-before-0.48.img
 # rdrand: the CPU's random numbers, for encryption. smep, smap, umip: see memory.c. aes, pclmulqdq: fast encryption. The card reaches the network as a program on this computer would.
 comma := ,
 MACHINE ?= -cpu qemu32,+rdrand,+smep,+smap,+umip,+ssse3,+sse4.1,+aes,+pclmulqdq -rtc base=localtime -nic user,model=e1000
@@ -83,11 +86,16 @@ $(BUNDLE): $(shell find $(ROOT) -not -path '*__pycache__*') Makefile
 	$(CC) -m32 -c $(BUNDLE:.o=.s) -o $@
 
 # The disk keeps Plan Π's files. "make clean" leaves it; delete it to start afresh.
-$(DISK):
-	truncate -s 64M $@
+# One from before 0.48 is copied first, since earlier versions can't read what this one makes of it.
+.PHONY: disk
+disk:
+	@if [ ! -e $(DISK) ]; then truncate -s $(DISK_SIZE) $(DISK); \
+	elif head -c 24 $(DISK) | grep -aq ' disk 1$$'; then \
+	  [ -e $(OLD_DISK) ] || { cp --sparse=always $(DISK) $(OLD_DISK:.img=.part.img) && mv $(OLD_DISK:.img=.part.img) $(OLD_DISK) && echo "$(DISK) is kept as it was in $(OLD_DISK)"; }; fi
+	@truncate -s '>$(DISK_SIZE)' $(DISK)
 
 # Window with screen, keyboard and mouse; serial log goes to this terminal.
-run: $(KERNEL) $(DISK)
+run: $(KERNEL) disk
 	$(QEMU) $(MACHINE) -kernel $(KERNEL) -m $(MEM) $(DRIVE) -serial stdio
 
 # Another machine beside it, with a disk of its own
@@ -95,11 +103,11 @@ second:
 	$(MAKE) run NUMBER=2 DISK=disk2.img FTP=
 
 # No window: use the shell over the serial port (quit with Ctrl-A X).
-run-serial: $(KERNEL) $(DISK)
+run-serial: $(KERNEL) disk
 	$(QEMU) $(MACHINE) -kernel $(KERNEL) -m $(MEM) $(DRIVE) $(if $(ADMIN),,-append console) -nographic
 
 # Starts paused; attach with: gdb build/planpi.elf -ex 'target remote :1234'
-debug: $(KERNEL) $(DISK)
+debug: $(KERNEL) disk
 	$(QEMU) $(MACHINE) -kernel $(KERNEL) -m $(MEM) $(DRIVE) -serial stdio -s -S
 
 # for tests/user.py, which makes a kernel with another program in it

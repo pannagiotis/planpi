@@ -2,7 +2,7 @@
 #include "kernel.h"
 #include "user/calls.h"
 
-#define MAX_RAM   (256u << 20)                  /* RAM beyond this is ignored */
+#define MAX_RAM   (2048u << 20)                 /* RAM beyond this is ignored: the addresses above are for programs and the heap */
 #define MAX_PAGES (MAX_RAM / PAGE_SIZE)
 #define PRESENT   1u
 #define WRITABLE  2u
@@ -17,8 +17,10 @@ static uint32_t total_pages, free_pages, top_page, next_hint;
 static bool page_used(uint32_t p) { return bitmap[p / 32] >> (p % 32) & 1; }
 
 static uint32_t page_alloc(void) {              /* physical address, 0 if none */
+    if (!free_pages) return 0;
     for (uint32_t i = 0; i < top_page; i++) {
         uint32_t p = (next_hint + i) % top_page;
+        if (!(p % 32) && bitmap[p / 32] == ~0u && p + 32 <= top_page) { i += 31; continue; }
         if (page_used(p)) continue;
         bitmap[p / 32] |= 1u << (p % 32);
         free_pages--;
@@ -32,6 +34,36 @@ static void page_free(uint32_t phys) {
     uint32_t p = phys / PAGE_SIZE;
     bitmap[p / 32] &= ~(1u << (p % 32));
     free_pages++;
+}
+
+/* What the disk's blocks take in RAM (blocks.c) can be had back. */
+static bool pages_free(uint32_t want) {
+    while (free_pages < want && blocks_give_back()) { }
+    return free_pages >= want;
+}
+
+char *pages_take(uint32_t count, bool must) {
+    if (!must && free_pages < total_pages / 8 + count) return NULL;
+    static uint32_t hint;
+    char *found = NULL;
+    uint32_t f = irq_save(), groups = top_page / count;
+    for (uint32_t i = 0; i < groups && !found; i++) {
+        uint32_t g = (hint + i) % groups * count, n = 0;
+        while (n < count && !page_used(g + n)) n++;
+        if (n < count) continue;
+        for (n = 0; n < count; n++) bitmap[(g + n) / 32] |= 1u << ((g + n) % 32);
+        free_pages -= count;
+        hint = g / count + 1;
+        found = (char *)(g * PAGE_SIZE);
+    }
+    irq_restore(f);
+    return found;
+}
+
+void pages_give(void *at, uint32_t count) {
+    uint32_t f = irq_save();
+    for (uint32_t i = 0; i < count; i++) page_free((uint32_t)at + i * PAGE_SIZE);
+    irq_restore(f);
 }
 
 struct mb_info { uint32_t flags, mem_lower, mem_upper, unused[8], mmap_length, mmap_addr; };
@@ -89,7 +121,7 @@ static void paging_init(void) {
 
 bool memory_map_device(uint32_t at, size_t size) {
     uint32_t f = irq_save();
-    bool ok = at >= HEAP_BASE + HEAP_MAX && (at >= USER_END || at + size <= USER_BASE) && at + size - 1 >= at && free_pages > size / (PAGE_SIZE * 1024) + 2;
+    bool ok = at >= HEAP_BASE + HEAP_MAX && (at >= USER_END || at + size <= USER_BASE) && at + size - 1 >= at && pages_free(size / (PAGE_SIZE * 1024) + 3);
     for (uint32_t a = at; ok && a - at < size; a += PAGE_SIZE) page_map(a, a, WRITABLE);
     irq_restore(f);
     return ok;
@@ -97,7 +129,7 @@ bool memory_map_device(uint32_t at, size_t size) {
 
 extern uint32_t heap_size, heap_used;
 bool heap_more(void *at, uint32_t pages) {
-    if (free_pages < pages + pages / 1024 + 2) return false; /* incl. page tables */
+    if (!pages_free(pages + pages / 1024 + 2)) return false; /* incl. page tables */
     for (uint32_t i = 0; i < pages; i++) page_map((uint32_t)at + i * PAGE_SIZE, page_alloc(), WRITABLE);
     return true;
 }
@@ -112,7 +144,7 @@ void heap_less(void *at, uint32_t pages) {
 }
 
 struct mem_stats memory_stats(void) {
-    return (struct mem_stats){ total_pages, free_pages, heap_used, heap_size };
+    return (struct mem_stats){ total_pages, free_pages + blocks_spare_pages(), heap_used, heap_size };
 }
 
 /* ---- programs in user mode ---- */
@@ -171,6 +203,7 @@ void user_space_free(struct user_space *s) {
 
 struct user_space *user_space_new(size_t most) {
     const struct user_header *h = (const struct user_header *)user_image;
+    if (!pages_free(h->memory / PAGE_SIZE + 16)) return NULL;
     struct user_space *s = kmalloc(sizeof *s);
     if (!s) return NULL;
     memset(s, 0, sizeof *s);
@@ -200,7 +233,7 @@ void user_space_use(struct user_space *s) {
 uint32_t user_space_grow(struct user_space *s, uint32_t pages) {
     uint32_t at = s->heap_end;
     if (!pages || pages > (s->heap_most - at) / PAGE_SIZE) return 0;
-    if (free_pages < pages + total_pages / 16 + 16) return 0;      /* some is left for the others */
+    if (!pages_free(pages + total_pages / 16 + 16)) return 0;      /* some is left for the others */
     s->heap_end += pages * PAGE_SIZE;           /* also if it fails half-way: those pages stay its own */
     return user_add(s, at, pages) ? at : 0;
 }
@@ -209,7 +242,7 @@ uint32_t user_space_grow(struct user_space *s, uint32_t pages) {
 bool user_space_stack(struct user_space *s, uint32_t at) {
     if (at < USER_STACK - USER_STACK_SIZE || at >= USER_STACK) return false;
     uint32_t *e = entry_of(s, at);
-    return (!e || !(*e & PRESENT)) && free_pages > total_pages / 32 && user_add(s, at & ~0xFFFu, 1);
+    return (!e || !(*e & PRESENT)) && pages_free(total_pages / 32 + 1) && user_add(s, at & ~0xFFFu, 1);
 }
 
 /* Lets a program draw into the kernel's buffer for the screen, at USER_SCREEN. from: whole pages; NULL: no longer. */

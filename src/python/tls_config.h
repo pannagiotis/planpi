@@ -1,5 +1,5 @@
-/* Mbed TLS for Plan Π: the client side of TLS 1.2 and 1.3, with certificates; and both sides of
- * TLS 1.3 with a key that both know. */
+/* Mbed TLS for Plan Π: TLS 1.2 and 1.3 with certificates, also one of our own for those who connect to us;
+ * and TLS 1.3 with a key that both know. */
 #pragma once
 #define MBEDTLS_CONFIG_VERSION 0x04000000
 #define MBEDTLS_SSL_TLS_C
@@ -21,4 +21,7 @@
 #define MBEDTLS_X509_USE_C
 #define MBEDTLS_X509_CRT_PARSE_C
 #define MBEDTLS_X509_RSASSA_PSS_SUPPORT
+#define MBEDTLS_X509_CREATE_C
+#define MBEDTLS_X509_CRT_WRITE_C
+#define MBEDTLS_SSL_TICKET_C
 #define MBEDTLS_X509_REMOVE_INFO

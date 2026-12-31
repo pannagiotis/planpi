@@ -22,7 +22,7 @@ def get(n):
     return d
 def attrs(m, size=5): return n4(5) + struct.pack(">Q", size) + n4(m)
 DIR, REG, LNK = 0o40755, 0o100644, 0o120777
-names = [(b"good", REG, 5), (b"../evil", REG, 5), (b"/etc/passwd", REG, 5), (b"a\nb", REG, 5), (b"\xff\xfe", REG, 5), (b"", REG, 5), (b"x" * 64, REG, 5), (b"nul\0x", REG, 5),
+names = [(b"good", REG, 5), (b"../evil", REG, 5), (b"/etc/passwd", REG, 5), (b"a\nb", REG, 5), (b"\xff\xfe", REG, 5), (b"", REG, 5), (b"x" * 256, REG, 5), (b"nul\0x", REG, 5),
          (b"good", REG, 9), (b".", DIR, 0), (b"..", DIR, 0), (b"\x1b[31mred", REG, 5), (b"huge", REG, 1 << 40), (b"minus", REG, (1 << 64) - 2), (b"device", 0o20666, 0), (b"link", LNK, 0), (b"last", REG, 5)]
 listed = 0
 while True:

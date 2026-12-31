@@ -1,10 +1,10 @@
-"""edit <file>: a text editor in the style of pico, with Python highlighting."""
+"""edit <file>: a text editor in the style of pico, with highlighting for Python, HTML, CSS, JavaScript and PHP."""
 import os
 import sys
 
 import planpi
 from planpi import BLACK, BLUE, GREY, DARK_GREY, YELLOW, WHITE
-from editing import Text, ctrl, visible
+from editing import Text, ctrl, language, visible
 
 if "--help" in sys.argv:
     sys.exit(print(__doc__))
@@ -151,7 +151,7 @@ class Editor(Text):
     # ---- files ----
     def set_file(self, name):
         self.file = name
-        self.highlighting = name.endswith(".py")
+        self.highlighting = language(name)
 
     def save(self, new_name=False):
         name = self.file

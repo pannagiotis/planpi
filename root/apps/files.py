@@ -92,7 +92,7 @@ def status(message=None):
         message = f"{len(selected)} of {count} selected" if selected else f"{count} item{'' if count == 1 else 's'}"
         if files:
             message += ", " + size_text(sum(os.stat(full(n)).st_size for n in files))
-        message += f"   {size_text(info[3])} free"
+        message += f"   {size_text(info[0] * info[3])} free"
     w["status"].text = message
 
 

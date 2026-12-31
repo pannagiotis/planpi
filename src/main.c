@@ -49,7 +49,7 @@ void kmain(uint32_t magic, uint32_t multiboot_info) {
             memory_stats().free_pages * 4, TIMER_HZ);
     if (store_state == STORE_NONE) kprintf("There is no disk: files are gone after a restart.\n\n");
 
-    if (task_spawn("disk", store_task, NULL, 16384) < 0 || task_spawn("net", net_task, NULL, 32768) < 0 || task_spawn("status", status_task, NULL, 16384) < 0 || task_spawn("shell", shell_main, NULL, 16384) < 0)
+    if (task_spawn("disk", store_task, NULL, 65536) < 0 || task_spawn("net", net_task, NULL, 32768) < 0 || task_spawn("status", status_task, NULL, 32768) < 0 || task_spawn("shell", shell_main, NULL, 65536) < 0)
         panic("cannot start initial tasks");
 
     /* This context is now the idle task. */

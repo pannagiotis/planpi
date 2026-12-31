@@ -121,7 +121,7 @@ def hostile(vm, site, pip):
     """None of these may be installed, or change anything outside."""
     ok = {"bad/__init__.py": "x = 1\n"}
     bad = {}
-    for number, path in enumerate(("../../lib/evil.py", "/home/evil.py", "bad/../../evil.py", "bad\\evil.py", "bad//evil.py", "./evil.py", ".new/evil.py", "bad/e\nvil.py", " /evil.py", "a" * 70 + ".py", "/".join(["d" * 50] * 6) + ".py")):
+    for number, path in enumerate(("../../lib/evil.py", "/home/evil.py", "bad/../../evil.py", "bad\\evil.py", "bad//evil.py", "./evil.py", ".new/evil.py", "bad/e\nvil.py", " /evil.py", "a" * 260 + ".py", "/".join(["d" * 200] * 6) + ".py")):
         bad[f"path{number}"] = wheel(f"path{number}", "1.0", {**ok, path: RAN})
     bad["othername"] = wheel("othername", "1.0", ok, info="ssl-1.0.dist-info")
     bad["infopath"] = wheel("infopath", "1.0", ok, info="..-infopath-1.0.dist-info")

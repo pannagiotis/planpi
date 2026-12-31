@@ -13,7 +13,8 @@ Say "plan pi"; where only plain letters will do, it is `planpi`.
 > keys, messages or files. Plan Π says so itself at the first start, and in the programs concerned.
 
 [Python](#python-everywhere) · [Debugger](#a-python-debugger) · [Browser](#a-web-browser) ·
-[Machines](#several-machines-one-screen) · [Word processor](#a-word-processor) · [Start it](#starting-it)
+[Machines](#several-machines-one-screen) · [Word processor](#a-word-processor) ·
+[Desktops](#ten-desktops-and-keys-for-everything) · [Files on a server](#files-on-a-server) · [Disk](#a-disk-that-keeps-your-files) · [Start it](#starting-it)
 
 Plan Π has two environments with the same programs: **rio**, after the one of Plan 9, with which it starts, and a **desktop** with a bar
 and titles. Each picture below is there twice, first in rio and then on the desktop.
@@ -94,12 +95,28 @@ On the desktop:
 The Writer opens and saves `.docx`, the files of Word and LibreOffice: titles, fonts, colors, lists, pictures and pages.
 It can't keep tables, headers and notes, and asks before saving would remove them. [More](WINDOWS.md#writer)
 
+### Ten desktops, and keys for everything
+
+rio and the desktop have [ten virtual desktops](WINDOWS.md#ten-desktops): Super (the Windows key) and a number goes to one, with Shift it takes the window
+along. Other keys move and resize windows, go from one to the next, open a terminal, and open the menu of the right button.
+[All keys](WINDOWS.md#changing-between-windows)
+
+### Files on a server
+
+[The FTP window](WINDOWS.md#ftp) has your files at the left and those of a server at the right, over FTP with TLS or over ssh. **Edit** opens a file that is
+on the server, and each time you save it, it goes back there. The Editor shows Python, HTML, CSS, JavaScript and PHP in
+colors, also when they are mixed in one page.
+
+### A disk that keeps your files
+
+Files can be larger than the memory, up to 2 GB. Changes are saved about a second later, and are written so that a crash
+leaves the files as they were at the last save. Each block of a large file has a checksum: damage is noticed. [More](#disk)
+
 ### And also
 
-- two environments: a desktop, and one after Plan 9's rio; both with [ten virtual desktops](WINDOWS.md#ten-desktops) and keys for all windows
 - mail, files, paint, calendar, and Plan 9's acme and plumber
 - limits for each program: which files it may see and change, and whether it may use the network
-- ssh, scp, sftp and an FTP server
+- ssh, scp, sftp, folders of other computers in `/far`, and an FTP server with TLS
 
 **What it isn't:** a system for daily use. It is a hobby project, made for QEMU and not tried on
 real hardware. See also the warning at the top.
@@ -115,7 +132,7 @@ On Debian or Ubuntu, `sudo apt install gcc-multilib make qemu-system-x86 python3
     make run ADMIN=1  # only the console, as administrator: for a forgotten password
 
 Needs `gcc` with `-m32` support, `make`, `qemu-system-i386` and `python3`; at least 12 MB of
-memory for Plan Π itself, and 128 MB for large web pages. `make run` gives it 256 MB, so that a heavy page with scripts leaves enough for the rest.
+memory for Plan Π itself, and 128 MB for large web pages. `make run` gives it 512 MB; `make run MEM=2G` as much as it can use.
 
 In Plan Π, `help` lists the commands. `python` starts interactive Python, `edit
 hello.py` the editor, and `hello.py` or `python hello.py` runs a program. A
@@ -186,8 +203,8 @@ The desktop's menu has a browser for the web: [WINDOWS.md](WINDOWS.md#browser).
 | `src/stream.c` | pipes, and files as input or output |
 | `src/screen.c`, `src/draw.c` | graphics mode, mouse; drawing |
 | `src/line.c` | typing a line: moving, history, Tab; for the shell, and once more in programs for Python's prompt |
-| `src/fs.c` | tree of folders and files, in RAM |
-| `src/store.c`, `src/disk.c` | saving the files; IDE disk driver |
+| `src/fs.c` | tree of folders and files |
+| `src/store.c`, `src/blocks.c`, `src/disk.c` | [the disk](#disk): saving the tree; contents of large files; IDE disk driver |
 | `src/proc.c` | [/proc](#running-programs-proc) |
 | `src/net.c`, `src/e1000.c` | connections and the folder `/net`; network card |
 | `src/limits.c` | what a program may do |
@@ -201,7 +218,7 @@ The desktop's menu has a browser for the web: [WINDOWS.md](WINDOWS.md#browser).
 | `root/bin/desktop.py`, `root/lib/window.py` | shows `/windows`; windows for programs |
 | `root/lib/choosing.py`, `root/bin/saveas.py` | the window to choose a file in, [for opening and saving](WINDOWS.md#opening-and-saving); the same for the browser, which may not write there itself |
 | `root/` | first contents of the file system: `/bin`, `/lib`, `/apps`; put your programs here |
-| `root/lib/editing.py` | what `edit` and the desktop's editor have in common |
+| `root/lib/editing.py`, `root/lib/webcolors.py` | what `edit` and the desktop's editor have in common; colors for HTML, CSS, JavaScript and PHP |
 | `root/lib/command.py` | what the commands in `/bin` have in common |
 | `root/apps/browser.py`, `root/lib/web/` | the browser: its window; `view.py` is one page, `frame.py` one inside of another, `fetch.py` gets them |
 | `src/python/modweb.c`, `webhtml.c`, `webcss.c`, `weblayout.c` | the browser's page engine: reads pages and style sheets, and gives everything its place |
@@ -221,6 +238,7 @@ The desktop's menu has a browser for the web: [WINDOWS.md](WINDOWS.md#browser).
 | `root/apps/calendar.py` | the calendar |
 | `root/lib/gallery.py` | pictures to choose from, for the background and the Writer |
 | `root/bin/ftpd.py`, `root/lib/ftp_settings.py` | the FTP server; its files, used by `ftp` and the Settings |
+| `root/apps/FTP.py`, `root/bin/ftpc.py` | [FTP](WINDOWS.md#ftp): the window; the limited program that talks to the server |
 | `root/bin/linkd.py`, `root/lib/machine_files.py` | windows on other machines; the files in `/machines` |
 | `root/bin/startd.py`, `root/lib/starting.py` | starts programs that another machine may start here, also when one of them asks |
 | `src/python/font.c` | draws letters from their outlines |
@@ -360,12 +378,13 @@ What is added to its file `out` is sent, and what arrives is added to `in`.
 
 ## FTP server
 
-Other computers can get files from Plan Π and send some, with any FTP program. In the desktop's
+Other computers can get files from Plan Π and send some, with any FTP program. (For the opposite, there is [a window](WINDOWS.md#ftp).) In the desktop's
 menu, Settings has **FTP server**; in the shell:
 
     ftp allow 10.0.2.2 192.168.1.20     # these may connect, and nobody else
     ftp user ann                        # asks for the password
     ftp on                              # now, and whenever Plan Π starts; "ftp off"
+    ftp tls only                        # nobody without encryption; "ftp tls also" lets them in again
 
 QEMU keeps connections away from Plan Π unless it is told otherwise. **Start it with `make run
 FTP=1`**: then port 2121 of your computer leads to the server, and 2130 to 2139 carry the
@@ -381,15 +400,21 @@ These files belong to the [administrator](#home-and-the-administrator): `ftp` an
 | `/ftp/settings` | `allow:` addresses, or networks such as `192.168.1.0/24`; with none, nobody can connect. Also the ports |
 | `/ftp/users/ann` | the password, from which it can't be read; `folder:` what the user sees; `write: no` for only reading |
 | `/ftp/files` | the folder of users who have no other |
-| `/ftp/state/log` | who came, who was refused, and what they did |
+| `/ftp/state/log` | who came, encrypted or not, who was refused, and what they did |
+| `/ftp/certificate` | what the server shows to those who encrypt; made the first time it is switched on |
+| `/ftp/key/key` | the secret that belongs to it. Only the server and the administrator can read it, and no FTP user, not even one whose folder is `/` |
 
 - Others are cut off before the server says or reads anything. After five wrong passwords, an
   address is shut out for five minutes. Changes to the files hold at once.
 - The server is a [limited program](#limits-for-programs) in user mode: it can reach the folders
   of its users and nothing else. `ftp user` keeps its limits, `/limits/bin/ftpd.py`, up to date.
   A user whose folder is `/`, with writing, can change all of Plan Π.
-- **FTP is not encrypted**: whoever can listen in on the network sees the password and the
-  files. Use it at home, with a password that you use nowhere else, and not over the internet.
+- **Encryption** is there for clients that ask for it (TLS 1.2 or 1.3; "explicit FTP over TLS", "FTPES" or "AUTH TLS"
+  in their settings): the password and the files. The others still come in without, and then whoever can listen in
+  on the network sees both. **`ftp tls only`** (or the button in the Settings) keeps those out; say that if your client can encrypt.
+- The certificate is the server's own, so the client asks the first time whether it is the right one. Compare the
+  fingerprint it shows with that of `ftp` or the Settings; if they differ, somebody is in between. For a new one,
+  delete both files (`sudo rm /ftp/certificate /ftp/key/key`) and say `ftp on`.
 
 ## Running programs: `/proc`
 
@@ -430,7 +455,7 @@ A program can be limited to what it needs with a file: `/limits/apps/browser.py`
 | `own: /windows` | folders of its own there, with every right in them |
 | `windows: private` | other programs can't look into its windows, or type there; the desktop and the administrator can |
 | `network: internet` | connect to public addresses; `yes`: also to your computer (10.0.2.2) and others near it |
-| `memory: 96` | up to 96 MB of memory instead of the usual 48; only the browser has it |
+| `memory: 96 25%` | up to 96 MB of memory, or a quarter of the RAM if that is more; `memory: 10` is 10 MB at most. Without such a line it is 48 MB or an eighth of the RAM. Only the browser has one |
 | `serve: /far` | provide folders there, with files of other computers; only [far](#far-their-files) has it |
 
 The kernel reads the file when the program starts and checks everything the program asks
@@ -536,7 +561,7 @@ from one server to another, through this computer. `sftp -b file` takes the comm
 
 - A file that exists is replaced without a question. If a copy is stopped or the connection breaks, only a part of the file is there.
 - With `-r`, links to folders aren't followed, since they can lead anywhere. These, links to nothing, devices, and names that
-  can't be used here (longer than 63 bytes, control characters) are left out; scp says so, and its status is 1.
+  can't be used here (longer than 255 bytes, control characters) are left out; scp says so, and its status is 1.
 - Times and rights aren't kept: files get the time of the copy. Files from 2 GB on can't be copied.
 - Both have your rights to files here, or with `sudo` all, but never see your keys or the connection. That is with
   [far](#far-their-files), a limited program: it gives them a folder in `/far` that no other program can use, and that goes when they end.
@@ -554,7 +579,7 @@ saving gives "not allowed", also to the administrator. With "Its files" in the S
 It takes only an SSH server on the other computer, with the usual SFTP. There can be 8 such folders at once, of several servers.
 
 - **Only the folder you name** can be reached. A link in it works if it leads to something in the same folder; others are left
-  out, as are devices, and names that are longer than 63 bytes or have control characters.
+  out, as are devices, and names that are longer than 255 bytes or have control characters.
 - What a file is like is believed for 3 seconds; so long, a change there may not be seen. Files are fetched when they are read, in
   pieces, so a large one doesn't have to fit in memory; from 2 GB on they can't be read. Folders with more than 50000 files can't either.
 - If the connection is lost, programs get an error and don't hang: at once if that is known, else after 15 to 30 seconds.
@@ -669,7 +694,8 @@ Who can do what:
 
 ## Disk
 
-`make run` creates `disk.img` (64 MB) and Plan Π keeps its files there. Changes are
+`make run` creates `disk.img` and Plan Π keeps its files there. It is a disk of 4 GB, but on your computer the
+file takes only what is really in it (`make run DISK_SIZE=20G` for more; it grows, and never shrinks). Changes are
 saved about a second after they are made; the status bar says `files saved` or
 `saving`. `poweroff` and `reboot` save first, and so does `sync`. If the window is
 closed or the machine crashes before that, the files are as at the last save: never
@@ -682,14 +708,25 @@ half written, and never a mixture.
 - **Windows of programs** go when the machine stops, since the programs do. Other
   windows come back.
 - **Files on your own computer:** `python3 tools/disk.py disk.img list`, or
-  `... extract FOLDER`, while Plan Π is off.
+  `... extract FOLDER`, while Plan Π is off. `... check` reads everything and names the files that are damaged.
 - **Starting afresh:** delete `disk.img`. `make clean` leaves it alone. Another disk:
   `make run DISK=other.img`.
 
-All files are also held in RAM, so together they can take up a quarter of it (32 MB
-with the usual 128 MB, more with `make run MEM=256M`), and at most half of the disk.
-Saving many megabytes at once stops everything else for a moment (12 MB: about 0.6
-seconds). Plan Π only uses a disk that is empty or its own. If it can't use the disk,
+**Large files**, those above 64 KB, are on the disk, in blocks of 32 KB; RAM only holds the blocks that were used last, and
+gives that room back when programs need it. So a file can be larger than the RAM: up to 2 GB. The small ones are in RAM as well, where they can take a
+quarter of it; when that is full, they go into blocks, too. There can be 60000 files and folders. A name can have 255 bytes, a whole path 1023.
+
+**After a crash**, also in the middle of writing a large file:
+
+- A block that changes is written to a new place. The old one is only used again when the disk has everything that belongs to
+  the new version. So all files are as at the last save, about a second before.
+- Each block has a checksum. If the disk gives back something else than what was written, programs get an error and not wrong contents.
+- What a program had not written yet, such as a text in the Editor that wasn't saved, is gone.
+
+**Disks of versions until 0.47** are read as they are. `make run` first copies such a `disk.img` to
+`disk-before-0.48.img`, since those versions can't read it any more after the first change, and then makes it larger. Delete the copy when you don't need it.
+
+Plan Π only uses a disk that is empty or its own. If it can't use the disk,
 it says so and works without saving.
 
 ## Editor
@@ -712,14 +749,14 @@ uses Ctrl-A, so press it twice.
 
 ## Memory and isolation
 
-RAM (up to 256 MiB) is identity mapped with page 0 left out and kernel code
-read-only; the kernel heap grows on demand from `0x40000000`.
+RAM (up to 2 GiB; what is above isn't used) is identity mapped with page 0 left out and kernel code
+read-only; the kernel heap grows on demand from `0xC0000000`.
 
 **All programs run in user mode**, the desktop and the commands too; only the shell and the parts that
 serve the disk, the network and the status bar belong to the kernel (`ps` shows the mode). The kernel
 contains no Python: the interpreter is a program that it carries as a file (`src/user`), linked for
 addresses from `0x80000000`. Each program has its own page tables for that: code, which all share and
-nobody can write; variables; up to 48 MiB of heap (the browser 96, see [limits](#limits-for-programs)); a stack that grows to 1 MiB. The processor keeps it
+nobody can write; variables; up to 48 MiB of heap, or an eighth of the RAM (the browser has more, see [limits](#limits-for-programs)); a stack that grows to 1 MiB. The processor keeps it
 to this memory and away from the machine, whatever code it runs, so a mistake in the interpreter, in
 reading a picture or in a font can damage that one program and nothing else.
 
@@ -731,7 +768,7 @@ buffer that the kernel lends it while it owns the screen; the video card itself 
 **User mode is not the same as limits.** A program without [limits](#limits-for-programs) can't touch the
 memory of others or of the kernel, or [change the system](#home-and-the-administrator), but it may ask for what you may
 do without `sudo`: read files, change those in `/home`, start and stop programs, use the network. So give a program that you don't trust limits, or start it in a
-[space with limits](#spaces). The browser, the FTP server, `linkd`, `facesd`, `maild`, `mailpage` and `mailget` have them from the start.
+[space with limits](#spaces). The browser, the FTP server, `linkd`, `facesd`, `maild`, `mailpage`, `mailget` and `ftpc` have them from the start.
 
 What the browser's protection still rests on: the system calls (`src/user.c` and what they
 use), and the network code (lwIP), which handles packets inside the kernel. Someone who took
@@ -743,7 +780,7 @@ over the browser could also still do what its limits allow: see what you do in i
     make test         # boots Plan Π and drives the shell, commands, keyboard, editor, desktop, disk,
                       # network, limits (with a hostile program), browser (with hostile pages) and
                       # user mode (with machine code that tries to break out; needs gcc), sizes of
-                      # the screen, the Writer, FTP server, two machines together, pip (with an index that lies),
+                      # the screen, the Writer, FTP server, two machines together, the FTP window (with servers that lie), pip (with an index that lies),
                       # ssh and far (with servers that lie)
     make test-python  # MicroPython's test suite in Plan Π, without limits and with, compared with CPython
     make fuzz         # damaged programs and random calls, on this computer, with

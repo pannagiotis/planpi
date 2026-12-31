@@ -5,6 +5,7 @@ ftp on, ftp off            starts it, now and at every start of Plan Π; or stop
 ftp allow ADDRESS...       who may connect: 192.168.1.20, or 192.168.1.0/24; nobody else can
 ftp allow none             nobody
 ftp address ADDRESS        what other computers connect to: the address of the computer that runs QEMU
+ftp tls only, ftp tls also  whether all must encrypt, or those that can't may come, too (as at first)
 ftp user NAME [FOLDER]     a new user, or another password: asks for it. FOLDER: what it sees; if not given, /ftp/files
 ftp user NAME FOLDER read  can only read there
 ftp remove NAME            removes a user
@@ -20,6 +21,9 @@ def show():
     now = ftp.load()
     print("The FTP server is", "on" if ftp.running() else "off")
     print("May connect:", now.get("allow") or "nobody (ftp allow ADDRESS)")
+    print("Encryption:", "everybody must (TLS)" if now.get("tls") == "only" else "TLS for those that can; others may come without (ftp tls only)")
+    if ftp.fingerprint():
+        print("Its certificate, SHA-256:", ftp.fingerprint())
     for name in ftp.user_names():
         user = ftp.load(f"{ftp.USERS}/{name}")
         print(f"User {name}: {user.get('folder')}{'' if user.get('write') == 'yes' else ' (only reading)'}")
@@ -42,6 +46,8 @@ try:
         for a in among:
             ftp.network(a)
         ftp.change("allow", " ".join(among))
+    elif args[0] == "tls" and args[1:] in (["only"], ["also"]):
+        ftp.change("tls", args[1])
     elif args[0] == "address" and len(args) == 2:
         ftp.network(args[1])
         ftp.change("address", args[1])

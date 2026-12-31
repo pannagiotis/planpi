@@ -1,5 +1,5 @@
 """The FTP server, with Python's client on this computer: who may connect, passwords, folders and files."""
-import ftplib, io, random, re, socket, sys, tempfile, time
+import ftplib, hashlib, io, random, re, socket, ssl, subprocess, sys, tempfile, time
 
 from smoke import VM, check
 
@@ -195,6 +195,180 @@ def use(vm, first):
     check("ftp: never without limits", "is missing" in out, out)
 
 
+def encrypted(kernel):
+    """The same with TLS."""
+    first = free_ports(6)
+    forward = "".join(f",hostfwd=tcp::{p}-:{21 if p == first else p}" for p in range(first, first + 6))
+    vm = VM(kernel, "128M", extra=("-nic", "user,model=e1000" + forward))
+    try:
+        use_tls(vm, first)
+        own_client(vm)
+    finally:
+        vm.close()
+
+
+def tls_client(first, version=None, reuse=True, name="ann", password="secret one"):
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.check_hostname, context.verify_mode = False, ssl.CERT_NONE
+    if version:
+        context.minimum_version = context.maximum_version = version
+
+    class Client(ftplib.FTP_TLS):
+        reused = None
+
+        def ntransfercmd(self, cmd, rest=None):
+            c, size = ftplib.FTP.ntransfercmd(self, cmd, rest)
+            if self._prot_p:
+                c = self.context.wrap_socket(c, server_hostname="planpi", session=self.sock.session if reuse else None)
+                self.reused = c.session_reused
+            return c, size
+    c = Client(context=context, timeout=30)
+    c.encoding = "utf-8"
+    c.connect("127.0.0.1", first)
+    c.login(name, password)
+    return c
+
+
+def error(f, *args):
+    try:
+        f(*args)
+        return ""
+    except (*ftplib.all_errors, ssl.SSLError) as e:
+        return str(e) or "error"
+
+
+def use_tls(vm, first):
+    vm.run(f"write /passive.py import ftp_settings; ftp_settings.change('passive', '{first + 1}-{first + 5}')")
+    vm.run("/passive.py")
+    for name, folder in ("ann", ""), ("root", "/"):
+        vm.send(f"sudo ftp user {name} {folder}".strip())
+        vm.give_password()
+        vm.wait("Password: ")
+        vm.type("secret one\r")
+        vm.prompt()
+    vm.run("ftp allow 10.0.2.2")
+    vm.run("ftp on")
+    time.sleep(2)
+    shown = vm.run("ftp")
+    prints = re.findall(r"\b[0-9A-F]{2}(?=:|\b)", shown.partition("SHA-256")[2])
+    out = vm.run("cat /ftp/key/key") + vm.run("ls /ftp/key") + vm.run("cp /ftp/key/key /home/k")
+    check("ftp tls: the key is hidden", out.count("not allowed") + out.count("no such file") == 3, out)
+    data = random.Random(1).randbytes(1500000)
+    for version in ssl.TLSVersion.TLSv1_2, ssl.TLSVersion.TLSv1_3:
+        c = tls_client(first, version)
+        title = "ftp tls: " + c.sock.version()
+        mine = hashlib.sha256(c.sock.getpeercert(True)).hexdigest().upper()
+        check(title + ", with the certificate that is shown", "".join(prints)[:64] == mine, (shown, mine))
+        c.prot_p()
+        c.storbinary("STOR big", io.BytesIO(data))
+        got = []
+        c.retrbinary("RETR big", got.append)
+        check(title + ", files there and back, in the same session", b"".join(got) == data and c.reused, (len(b"".join(got)), c.reused))
+        got = []
+        c.retrbinary("RETR big", got.append, rest=1400000)
+        check(title + ", from the middle", b"".join(got) == data[1400000:])
+        check(title + ", a folder", "big" in c.nlst())
+        c.quit()
+    c = tls_client(first, reuse=False)
+    c.prot_p()
+    check("ftp tls: also without the same session", "big" in c.nlst() and c.reused is False)
+    c.prot_c()
+    check("ftp tls: files without encryption, if somebody asks for that", "big" in c.nlst())
+    c.close()
+
+    # what somebody in between says before the encryption is not done after it
+    with socket.create_connection(("127.0.0.1", first), 10) as s:
+        s.recv(200)
+        s.sendall(b"AUTH TLS\r\nUSER ann\r\n")
+        check("ftp tls: says yes", s.recv(200)[:3] == b"234")
+        context = ssl._create_unverified_context()
+        with context.wrap_socket(s) as t:
+            t.settimeout(10)
+            t.sendall(b"PASS secret one\r\n")
+            out = t.recv(200)
+            check("ftp tls: and forgets what came without encryption", out[:1] == b"5", out)
+    with socket.create_connection(("127.0.0.1", first), 10) as s:
+        s.recv(200)
+        s.sendall(b"AUTH TLS\r\n")
+        s.recv(200)
+        s.sendall(b"this is no TLS at all" * 50)
+        s.settimeout(10)
+        try:
+            while s.recv(1000):
+                pass
+        except ConnectionResetError:
+            pass
+    c = tls_client(first, name="root")
+    check("ftp tls: nonsense does no harm", c.voidcmd("NOOP")[:3] == "200")
+    c.prot_p()
+    out = error(c.retrbinary, "RETR /ftp/key/key", lambda d: None), error(c.nlst, "/ftp/key"), error(c.rename, "/ftp/key", "/k"), error(c.delete, "/ftp/key/key")
+    check("ftp tls: nobody gets the key, not even with all files", all(o[:1] == "5" for o in out), out)
+    c.close()
+
+    vm.run("ftp tls only")
+    time.sleep(2.5)
+
+    def plain():
+        c = ftplib.FTP(timeout=20)
+        c.connect("127.0.0.1", first)
+        c.login("ann", "secret one")
+    out = error(plain)
+    check("ftp tls only: nobody without", out[:1] in "45" and out, out)
+    c = tls_client(first)
+    out = error(c.nlst)
+    check("ftp tls only: no files without", out[:1] == "5", out)
+    c.close()
+    c = tls_client(first)
+    c.prot_p()
+    check("ftp tls only: everything with", "big" in c.nlst())
+    c.close()
+    curl = subprocess.run(["curl", "-sS", "--ssl-reqd", "-k", "--user", "ann:secret one", f"ftp://127.0.0.1:{first}/big"], capture_output=True)
+    check("ftp tls: curl, another client", curl.stdout == data, curl.stderr)
+    vm.run("ftp tls also")
+    time.sleep(2.5)
+    check("ftp tls also: those without, too", not error(plain), error(plain))
+    vm.admin("rm /ftp/certificate /ftp/key/key")
+    vm.run("ftp on")
+    time.sleep(2)
+    shown = re.sub("[^0-9A-F]", "", vm.run("ftp").partition("SHA-256")[2])
+    c = tls_client(first)
+    now = hashlib.sha256(c.sock.getpeercert(True)).hexdigest().upper()
+    check("ftp tls: a new certificate is used at once", now != mine and now in shown, (now, mine, shown))
+    c.close()
+    out = vm.run("cat /ftp/state/log")
+    check("ftp tls: the log says who came encrypted", "encrypted" in out and "secret one" not in out, out[-600:])
+
+
+def own_client(vm):
+    """The FTP window with this server, in the same machine."""
+    from ftp_client import Window
+    vm.run("ftp allow 10.0.2.2 127.0.0.1")
+    vm.run("write /home/hello.txt from the window")
+    vm.run("desktop")
+    time.sleep(2)
+    w = Window(vm)
+    vm.run("/apps/FTP.py &")
+    w.until("starts", "ls /windows", "FTP/")
+    time.sleep(1)
+    w.fill(host="127.0.0.1", user="ann", password="secret one")
+    w.event("click connect")
+    text = w.asked("Plan Π's own server shows its certificate", "can't prove who it is", "Yes, trust it")
+    shown = "".join(re.findall(r"\b[0-9A-F]{2}\b", text.partition("say:")[2]))
+    check("ftp client: the one that ftp shows", shown and shown in re.sub("[^0-9A-F]", "", w.out("ftp").partition("SHA-256")[2]), text)
+    w.until("Plan Π's own server", lambda: w.part("state") + w.part("b files"), "encrypted.*big")
+    w.select("a", "hello.txt")
+    w.event("click send")
+    w.until("to it", lambda: w.part("at"), "Sent: 1 file")
+    w.until("and it is there", "cat /ftp/files/hello.txt", "from the window")
+    vm.run("rm /home/hello.txt")
+    w.until("and is shown", lambda: w.part("b files"), "hello.txt")
+    w.select("b", "hello.txt")
+    w.event("click get")
+    w.until("from it", lambda: w.part("at"), "Got: 1 file")
+    check("ftp client: what was sent", "from the window" in w.out("cat /home/hello.txt"))
+    w.event("close")
+
+
 def after_a_restart(kernel):
     first = free_ports(1)
     with tempfile.NamedTemporaryFile() as disk:
@@ -218,4 +392,5 @@ def after_a_restart(kernel):
 
 if __name__ == "__main__":
     ftp(sys.argv[1])
+    encrypted(sys.argv[1])
     after_a_restart(sys.argv[1])

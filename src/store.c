@@ -8,39 +8,63 @@
  * started, and the files are those of the batch before it.
  *
  * When a half is full, or much larger than the files in it, the whole tree goes into
- * the other half; its header is written last, and makes it the one in use. */
+ * the other half; its header is written last, and makes it the one in use.
+ *
+ * Behind the halves are blocks with the contents of large files (blocks.c). For those the tree has only the places and
+ * checksums of their blocks, and they are on the disk before the batch that names them.
+ *
+ * Until 0.47 there were no blocks, and names had at most 63 bytes. Such a disk is read, and gets the new kind of half
+ * with the first change. */
 #include "node.h"
 
 #define SECTOR 512
 #define NAME "planpi"
-#define KIND " disk 1\n"                       /* the label: a name, this, and the size of a half in sectors */
+#define KIND " disk 2\n"                       /* the label: a name, this, and the size of a half in sectors */
+#define OLD_KIND " disk 1\n"
 #define FIRST 8                                 /* sector where the first half starts */
-#define HALF_MAGIC  0x464C4148u
+#define HALF_MAGIC  0x32464C48u
+#define OLD_HALF_MAGIC 0x464C4148u
+#ifndef HALF_LEAST
+#define HALF_LEAST (16u * 2048)                 /* sectors; Plan Π's own files need some MB */
+#endif
+#define HALF_MOST (64u * 2048)
 #define BATCH_MAGIC 0x48435442u
 #define MAX_ID 65535
 
 struct half { uint32_t magic, generation, sectors, crc; };
 struct batch { uint32_t magic, generation, number, size, data_crc, crc; };
-struct record { uint32_t id, parent, kind, size, mtime; char name[NAME_CAP]; };
-enum { FILE = 1, FOLDER, DELETED };
+/* After it come the name and size bytes, each filled up to 4. */
+struct record { uint32_t id, parent, kind, size, mtime, length; };
+struct old_record { uint32_t id, parent, kind, size, mtime; char name[64]; };
+enum { FILE = 1, FOLDER, DELETED, IN_BLOCKS };  /* the last: a file whose data is its size, and then place and checksum of each block */
 
 enum store_state store_state = STORE_NONE;
 static uint32_t half_sectors, generation, number, position, snapshot_end, last_id;
 static int half = -1;                           /* in use; -1: none yet */
+static bool old_half;                           /* it is one of the old kind: the next batch goes into the other */
 static volatile uint32_t saved;                 /* fs_save_count when last saved */
 static const char request, done;                /* channels */
 static volatile bool wanted;
 static uint8_t buffer[64 * 1024] __attribute__((aligned(16)));
 
 uint32_t crc32(uint32_t crc, const void *data, size_t size) {
-    static uint32_t table[256];
-    if (!table[1]) for (uint32_t i = 0; i < 256; i++) {
-        uint32_t c = i;
-        for (int k = 0; k < 8; k++) c = c & 1 ? c >> 1 ^ 0xEDB88320u : c >> 1;
-        table[i] = c;
+    static uint32_t table[4][256];
+    if (!table[3][255]) {
+        for (uint32_t i = 0; i < 256; i++) {
+            uint32_t c = i;
+            for (int k = 0; k < 8; k++) c = c & 1 ? c >> 1 ^ 0xEDB88320u : c >> 1;
+            table[0][i] = c;
+        }
+        for (uint32_t i = 0; i < 256; i++) for (int k = 1; k < 4; k++) table[k][i] = table[0][table[k - 1][i] & 255] ^ table[k - 1][i] >> 8;
     }
     crc = ~crc;
-    for (const uint8_t *p = data; size--; p++) crc = table[(crc ^ *p) & 255] ^ crc >> 8;
+    const uint8_t *p = data;
+    for (; size && (uintptr_t)p % 4; size--, p++) crc = table[0][(crc ^ *p) & 255] ^ crc >> 8;
+    for (; size >= 4; size -= 4, p += 4) {      /* four bytes at once */
+        crc ^= *(const uint32_t *)p;
+        crc = table[3][crc & 255] ^ table[2][crc >> 8 & 255] ^ table[1][crc >> 16 & 255] ^ table[0][crc >> 24];
+    }
+    for (; size--; p++) crc = table[0][(crc ^ *p) & 255] ^ crc >> 8;
     return ~crc;
 }
 
@@ -74,11 +98,20 @@ static void out_bytes(const void *data, uint32_t size) {
     }
 }
 
+static uint32_t data_size(const struct node *n) { return n->dir ? 0 : n->body ? 4 + 8 * n->body->count : n->size; }
+
 static void out_node(const struct node *n, uint32_t parent, int kind) {
-    struct record r = { n->id, parent, kind, kind == FILE ? n->size : 0, n->mtime, "" };
-    strlcpy(r.name, n->name, sizeof r.name);
+    if (kind == FILE && n->body) kind = IN_BLOCKS;
+    struct record r = { n->id, parent, kind, kind == DELETED ? 0 : data_size(n), n->mtime, kind == DELETED ? 0 : strlen(n->name) };
     out_bytes(&r, sizeof r);
-    out_bytes(n->data, r.size);
+    out_bytes(n->name, r.length);
+    out_bytes("\0\0\0", padded(r.length) - r.length);
+    if (kind == IN_BLOCKS) {
+        uint32_t size = n->size;
+        out_bytes(&size, 4);
+        for (uint32_t i = 0; i < n->body->count; i++) out_bytes(&(uint32_t[]){ n->body->b[i].at, n->body->b[i].crc }, 8);
+        body_saved(n->body);
+    } else out_bytes(n->data, r.size);
     out_bytes("\0\0\0", padded(r.size) - r.size);
 }
 
@@ -106,7 +139,7 @@ static uint32_t cost(const struct node *dir, bool all) {
     uint32_t sum = 0;
     for (const struct node *c = dir->children; c; c = c->next) {
         if (left_out(dir, c)) { if (!all) sum += count_there(c) * sizeof(struct record); continue; }
-        if (all || c->dirty) sum += sizeof(struct record) + padded(c->size);
+        if (all || c->dirty) sum += sizeof(struct record) + padded(strlen(c->name)) + padded(data_size(c));
         sum += cost(c, all);
     }
     return sum;
@@ -132,22 +165,45 @@ static void bury(void) {
     while (fs_graves) {
         struct node *n = fs_graves;
         fs_graves = n->next;
-        kfree(n);
+        fs_free_node(n);
     }
 }
 
 static bool write_label(void) {
     memset(buffer, 0, SECTOR);
     ksnprintf((char *)buffer, SECTOR, NAME KIND "%u", half_sectors);
-    return disk_write(0, buffer, 1) && disk_flush();
+    return disk_write(0, buffer, 1) && disk_flush(false);
 }
 
 /* Writes what has changed as one batch. Nothing else runs while it is put together,
  * so it holds the files as they were at one moment. */
+#ifdef HOST
+void batch_formed(void);
+#endif
 static bool save(void) {
     if (half < 0 && !write_label()) return false;
+    /* What the batch will name must be there before it. Most of that is done while programs run; some may have changed more meanwhile. */
+    for (int round = 0; round < 3 && (blocks_dirty() || blocks_unflushed); round++) {
+        for (uint32_t left = blocks_dirty() + 16; left >= 16 && blocks_dirty(); left -= 16) {
+            preempt_disable();
+            blocks_clean(16);
+            preempt_enable();
+            task_sleep(0);
+        }
+        blocks_unflushed = false;
+        if (!disk_flush(false)) return false;
+    }
     preempt_disable();
+    blocks_clean(~0u);
+    if (blocks_unflushed && !blocks_failed) {
+        blocks_unflushed = false;
+        if (!disk_flush(true)) blocks_failed = true;
+    }
+    if (blocks_failed) { preempt_enable(); return false; }
     uint32_t count = fs_save_count, graves = 0;
+#ifdef HOST
+    batch_formed();
+#endif
     for (windows = fs_root.children; windows && strcmp(windows->name, "windows"); windows = windows->next) { }
     for (struct node *n = fs_graves; n; n = n->next) graves++;
     uint32_t bytes = cost(&fs_root, false) + graves * sizeof(struct record);
@@ -158,7 +214,7 @@ static bool save(void) {
     }
     uint32_t id_limit = 4096 + 4 * fs_count < MAX_ID ? 4096 + 4 * fs_count : MAX_ID;
     uint32_t end = half < 0 ? 0 : half_start(half) + half_sectors;
-    bool all = half < 0 || 1 + sectors_for(bytes) > end - position || last_id + count_new(&fs_root) > id_limit
+    bool all = half < 0 || old_half || 1 + sectors_for(bytes) > end - position || last_id + count_new(&fs_root) > id_limit
         || position - half_start(half) > 4096 + 3 * (snapshot_end - half_start(half));
     int into = !all ? half : half < 0 ? 0 : !half;
     if (all) {
@@ -176,6 +232,7 @@ static bool save(void) {
     out_tree(&fs_root, all);
     for (struct node *n = fs_graves; n; n = n->next) out_node(n, 0, DELETED);
     bury();
+    blocks_batch();
     out_sectors();
     struct batch b = { BATCH_MAGIC, generation, ++number, out.size, out.crc, 0 };
     b.crc = crc32(0, &b, sizeof b - 4);
@@ -183,7 +240,7 @@ static bool save(void) {
     memcpy(buffer, &b, sizeof b);
     bool ok = out.ok && disk_write(position, buffer, 1);
     preempt_enable();
-    if (!ok || !disk_flush()) return false;
+    if (!ok || !disk_flush(false)) return false;
 
     position = out.sector;
     if (all) {
@@ -191,10 +248,17 @@ static bool save(void) {
         h.crc = crc32(0, &h, sizeof h - 4);
         memset(buffer, 0, SECTOR);
         memcpy(buffer, &h, sizeof h);
-        if (!disk_write(half_start(into), buffer, 1) || !disk_flush()) return false;
+        if (!disk_write(half_start(into), buffer, 1) || !disk_flush(false)) return false;
         half = into;
         snapshot_end = position;
+        if (old_half) {
+            old_half = false;
+            if (!write_label()) return false;
+        }
     }
+    preempt_disable();
+    blocks_committed();
+    preempt_enable();
     saved = count;
     return true;
 }
@@ -242,7 +306,7 @@ bool store_sync(void) {
 }
 
 /* ---- reading, at start ---- */
-struct entry { struct record r; uint32_t at; struct node *node; };  /* at: ~0 = in the tree */
+struct entry { struct record r; char *name; uint32_t at; struct node *node; };  /* at: ~0 = in the tree */
 static struct entry *entries;
 static uint32_t entry_cap;
 
@@ -302,13 +366,29 @@ static enum result read_batch(uint32_t end) {
     if (crc != b.data_crc) return END;
     for (uint32_t at = 0; at < b.size;) {
         struct record r;
-        if (b.size - at < sizeof r || !in_bytes(start, at, &r, sizeof r)) return BROKEN;
-        at += sizeof r;
+        struct old_record old;
+        char name[NAME_CAP];
+        if (old_half) {
+            if (b.size - at < sizeof old || !in_bytes(start, at, &old, sizeof old)) return BROKEN;
+            at += sizeof old;
+            old.name[sizeof old.name - 1] = 0;
+            strlcpy(name, old.name, sizeof name);
+            r = (struct record){ old.id, old.parent, old.kind, old.size, old.mtime, 0 };
+        } else {
+            if (b.size - at < sizeof r || !in_bytes(start, at, &r, sizeof r)) return BROKEN;
+            at += sizeof r;
+            if (r.length >= NAME_CAP || padded(r.length) > b.size - at || !in_bytes(start, at, name, r.length)) return BROKEN;
+            name[r.length] = 0;
+            at += padded(r.length);
+        }
         struct entry *e = entry(r.id);
-        if (!e || r.size > b.size - at || (r.kind != FILE && r.kind != FOLDER && r.kind != DELETED)) return BROKEN;
-        r.name[NAME_CAP - 1] = 0;
+        if (!e || r.size > b.size - at || (r.kind != FILE && r.kind != FOLDER && r.kind != DELETED && (old_half || r.kind != IN_BLOCKS))) return BROKEN;
+        kfree(e->name);
+        char *copy = r.kind == DELETED ? NULL : kmalloc(strlen(name) + 1);
+        if (copy) strlcpy(copy, name, strlen(name) + 1);
+        else if (r.kind != DELETED) { e->name = NULL; return BROKEN; }
         /* Where the data is, in units of 4 bytes: enough for 16 GiB. */
-        *e = (struct entry){ r, start * (SECTOR / 4) + at / 4, NULL };
+        *e = (struct entry){ r, copy, start * (SECTOR / 4) + at / 4, NULL };
         if (r.id > last_id) last_id = r.id;
         at += padded(r.size);
     }
@@ -317,16 +397,34 @@ static enum result read_batch(uint32_t end) {
     return GOOD;
 }
 
+static bool load_data(const struct entry *e, struct node *n) {
+    uint32_t sector = e->at / (SECTOR / 4), skip = e->at % (SECTOR / 4) * 4, size = e->r.size;
+    if (!size) return e->r.kind != IN_BLOCKS;
+    char *data = kmalloc(size);
+    if (!data || !in_bytes(sector, skip, data, size)) { kfree(data); return false; }
+    if (e->r.kind != IN_BLOCKS) {
+        n->data = data;
+        n->size = n->cap = size;
+        return true;
+    }
+    uint32_t bytes = *(uint32_t *)data;
+    bool ok = size % 8 == 4 && bytes <= FS_LONGEST && size / 8 <= (bytes + BLOCK - 1) / BLOCK && (n->body = body_new())
+        && body_load(n->body, (uint32_t *)data + 1, size / 8);
+    n->size = bytes;
+    kfree(data);
+    return ok;
+}
+
 /* Builds the tree from the entries. */
 static bool build(void) {
     uint32_t files = 0, linked = 0;
     for (uint32_t i = 1; i < entry_cap; i++) {
         struct entry *e = &entries[i];
-        if (e->r.kind != FILE && e->r.kind != FOLDER) continue;
-        struct node *n = kmalloc(sizeof *n);
+        if (e->r.kind != FILE && e->r.kind != FOLDER && e->r.kind != IN_BLOCKS) continue;
+        struct node *n = fs_new_node(e->name, e->r.kind == FOLDER);
         if (!n) return false;
-        *n = (struct node){ .dir = e->r.kind == FOLDER, .mtime = e->r.mtime, .id = i };
-        strlcpy(n->name, e->r.name, sizeof n->name);
+        n->mtime = e->r.mtime;
+        n->id = i;
         e->node = n;
         files++;
     }
@@ -340,11 +438,7 @@ static bool build(void) {
             struct node *parent = !p ? &fs_root : p < entry_cap && entries[p].at == ~0u ? entries[p].node : NULL;
             if (!parent) continue;
             struct node *n = e->node;
-            if (e->r.size) {
-                n->data = kmalloc(e->r.size);
-                if (!n->data || !in_bytes(e->at / (SECTOR / 4), e->at % (SECTOR / 4) * 4, n->data, e->r.size)) return false;
-                n->size = n->cap = e->r.size;
-            }
+            if (!n->dir && !load_data(e, n)) return false;
             if (!fs_attach(parent, n)) return false;
             e->at = ~0u;
             linked++;
@@ -358,7 +452,8 @@ static bool build(void) {
 static void drop_entries(void) {
     for (uint32_t i = 1; i < entry_cap; i++) {
         struct node *n = entries[i].node;
-        if (n && entries[i].at != ~0u) { kfree(n->data); kfree(n); }
+        kfree(entries[i].name);
+        if (n && entries[i].at != ~0u) { kfree(n->data); body_free(n->body); fs_free_node(n); }
     }
     kfree(entries);
     entries = NULL;
@@ -373,16 +468,17 @@ static bool blank(uint32_t sector, uint32_t count) {
 
 static void not_used(const char *why) {
     store_state = STORE_UNUSABLE;
+    blocks_total = blocks_free = blocks_waiting = 0;    /* large files stay in RAM as well */
     console_color(YELLOW);
     kprintf("The disk is left alone: %s.\nChanges to files are NOT saved.\n", why);
     console_color(GREY);
 }
 
 /* Where the size is in a label, or NULL. Disks of earlier versions have another name in front: any word will do. */
-static const char *after_label(const char *label) {
+static const char *after_label(const char *label, const char *kind) {
     const char *p = label;
     while ((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z')) p++;
-    return p > label && p - label < 16 && !memcmp(p, KIND, strlen(KIND)) ? p + strlen(KIND) : NULL;
+    return p > label && p - label < 16 && !memcmp(p, kind, strlen(kind)) ? p + strlen(kind) : NULL;
 }
 
 /* Returns whether the files came from the disk. */
@@ -391,10 +487,13 @@ bool store_load(void) {
     if (!disk_sectors) return false;
     static char label[SECTOR + 1];
     if (!disk_read(0, label, 1)) { not_used("it cannot be read"); return false; }
-    half_sectors = (disk_sectors - FIRST) / 2;
-    if (half_sectors > 64 * 2048) half_sectors = 64 * 2048;      /* 64 MiB */
+    half_sectors = disk_sectors / 8;
+    if (half_sectors < HALF_LEAST) half_sectors = HALF_LEAST;
+    if (half_sectors > HALF_MOST) half_sectors = HALF_MOST;
+    if (half_sectors > (disk_sectors - FIRST) / 2) half_sectors = (disk_sectors - FIRST) / 2;
     bool fresh = false;
-    const char *size = after_label(label);
+    const char *size = after_label(label, KIND);
+    if (!size) size = after_label(label, OLD_KIND);
     if (!size) {
         if (disk_sectors < 8192) { not_used("it is smaller than 4 MiB"); return false; }
         if (!blank(0, 128)) { not_used("it holds something else than Plan Π files"); return false; }
@@ -402,17 +501,19 @@ bool store_load(void) {
     } else {
         half_sectors = 0;
         for (const char *p = size; *p >= '0' && *p <= '9'; p++) half_sectors = half_sectors * 10 + *p - '0';
-        if (half_sectors < 1024 || half_sectors > 64 * 2048 || half_sectors > (disk_sectors - FIRST) / 2) {
+        if (half_sectors < 1024 || half_sectors > HALF_MOST || half_sectors > (disk_sectors - FIRST) / 2) {
             not_used("its label or its size is wrong");
             return false;
         }
     }
 
+    uint32_t behind = FIRST + 2 * half_sectors;
+    blocks_init(behind, disk_sectors - behind);
     struct half h[2];
     bool valid[2];
     for (int i = 0; i < 2; i++) {
         in_count = 0;
-        valid[i] = !fresh && in_bytes(half_start(i), 0, &h[i], sizeof h[i]) && h[i].magic == HALF_MAGIC
+        valid[i] = !fresh && in_bytes(half_start(i), 0, &h[i], sizeof h[i]) && (h[i].magic == HALF_MAGIC || h[i].magic == OLD_HALF_MAGIC)
             && h[i].sectors == half_sectors && h[i].crc == crc32(0, &h[i], sizeof h[i] - 4);
     }
     /* A label and nothing else: the first save was cut short. */
@@ -424,6 +525,7 @@ bool store_load(void) {
         if (!valid[i]) break;
         valid[i] = false;
         generation = h[i].generation;
+        old_half = h[i].magic == OLD_HALF_MAGIC;
         number = last_id = 0;
         position = half_start(i) + 1;
         uint32_t end = half_start(i) + half_sectors;
@@ -443,9 +545,9 @@ bool store_load(void) {
         if (attempt) kprintf("The disk was damaged. These are files from some time before that.\n");
     }
     if (!ok) { not_used("it is damaged"); return false; }
-    if (!fresh && memcmp(label, NAME KIND, strlen(NAME KIND))) write_label();     /* from now on, this name; if not, the next time */
+    if (!fresh && !old_half && memcmp(label, NAME KIND, strlen(NAME KIND))) write_label();     /* from now on, this name; if not, the next time */
     /* The tree must always fit into a half. */
-    fs_limit = (half_sectors - 64) * SECTOR;
+    fs_limit = (half_sectors - half_sectors / 16 - 64) * SECTOR;
     fs_keep_graves = true;
     store_state = STORE_ON;
     saved = fresh ? fs_save_count - 1 : fs_save_count;

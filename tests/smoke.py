@@ -100,7 +100,7 @@ class VM:
             self.type("\x04")
             self.prompt()
 
-    SYSTEM = re.compile(r"(write|rm|mkdir|cp|mv) (.* )?/(limits|lib|bin|apps|machines|ftp(?!/files))\b[^ ]*( [^/]*)?$|write /(limits|lib|bin|apps|machines|ftp)/|.*>>? ?/(limits|lib|bin|apps|machines|ftp(?!/files))/|machine (add|remove|allow|stats) |ftp (on|allow|address|user|remove)\b|/passive.py")
+    SYSTEM = re.compile(r"(write|rm|mkdir|cp|mv) (.* )?/(limits|lib|bin|apps|machines|ftp(?!/files))\b[^ ]*( [^/]*)?$|write /(limits|lib|bin|apps|machines|ftp)/|.*>>? ?/(limits|lib|bin|apps|machines|ftp(?!/files))/|machine (add|remove|allow|stats) |ftp (on|allow|address|user|remove|tls)\b|/passive.py")
 
     def run(self, line):
         if not getattr(self, "is_usual", True) and "administrator" not in self.shown and self.SYSTEM.match(line):        # preparing a test
@@ -607,6 +607,8 @@ def main(kernel):
 
     import disk
     disk.main(kernel)
+    from memory import memory
+    memory(kernel)
     from commands import commands
     vm = VM(kernel)
     try:
@@ -638,6 +640,8 @@ def main(kernel):
     term9(kernel)
     from rio import rio
     rio(kernel)
+    from webcolors import webcolors
+    webcolors(kernel)
     from desktops import desktops
     desktops(kernel)
     from faces import faces
@@ -668,8 +672,11 @@ def main(kernel):
     scp(kernel)
     from machines import machines
     machines(kernel)
-    from ftp import after_a_restart, ftp
+    from ftp import after_a_restart, encrypted, ftp
     ftp(kernel)
+    encrypted(kernel)
+    from ftp_client import ftp_client
+    ftp_client(kernel)
     after_a_restart(kernel)
 
     for mem in ("12M", "1G"):

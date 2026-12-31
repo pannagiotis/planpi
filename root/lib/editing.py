@@ -1,4 +1,4 @@
-"""Editing text: the lines, cursor, selection, undo, clipboard and Python highlighting
+"""Editing text: the lines, cursor, selection, undo, clipboard and highlighting (Python here, the web's languages in webcolors.py)
 that /bin/edit.py and /apps/editor.py have in common. They add the screen and the files."""
 import re
 
@@ -55,6 +55,18 @@ def shown(line):
 
 
 # ---- highlighting ----
+LANGUAGES = {"Python": (".py",), "HTML": (".html", ".htm", ".xhtml", ".xml", ".svg"), "CSS": (".css",), "JavaScript": (".js", ".mjs", ".cjs", ".json"),
+             "PHP": (".php", ".phtml")}
+
+
+def language(path):
+    """What a file is written in, by its name; "" if there are no colors for it."""
+    for name, ends in LANGUAGES.items():
+        if path and path.lower().endswith(ends):
+            return name
+    return ""
+
+
 KEYWORDS = set("""and as assert async await break case class continue def del elif else except finally for from
     global if import in is lambda match nonlocal not or pass raise return try while with yield""".split())
 CONSTANTS = {"None", "True", "False", "self", "cls"}
@@ -147,8 +159,8 @@ class Text:
         self.undos = []                         # [group, inserted?, start, end, text]
         self.redos = []
         self.group = 0                          # changes of the same group are undone together
-        self.highlighting = False
-        self.quotes = [""]                      # the triple quote that each line starts in
+        self.highlighting = ""                  # the language
+        self.quotes = [""]                      # the triple quote that each line starts in; or a state of webcolors.py
         self.scanned = {}
 
     def selection(self):
@@ -166,11 +178,15 @@ class Text:
         while len(self.quotes) <= y:
             known = len(self.quotes) - 1
             self.quotes.append(self.next_quote(self.lines[known], self.quotes[known]))
-        key = self.lines[y], self.quotes[y]
+        key = self.lines[y], self.quotes[y], self.highlighting
         if key not in self.scanned:             # moving the cursor needs the same lines again
             if len(self.scanned) > 500:
                 self.scanned.clear()
-            self.scanned[key] = scan(*key)[0]
+            if self.highlighting == "Python":
+                self.scanned[key] = scan(*key[:2])[0]
+            else:
+                import webcolors
+                self.scanned[key] = webcolors.scan(*key)[0]
         return self.scanned[key]
 
     def line_colors(self, y):
@@ -181,6 +197,9 @@ class Text:
         return colors
 
     def next_quote(self, line, quote):
+        if self.highlighting != "Python":
+            import webcolors
+            return webcolors.after(line, quote, self.highlighting)
         # Most lines have no triple quotes, which is quick to check.
         if '"""' in line or "'''" in line:
             return scan(line, quote)[1]
@@ -255,8 +274,8 @@ class Text:
         # Keep the indentation, unless the text is being pasted by a terminal.
         if self.highlighting and not self.pasting():
             before = self.lines[self.y][:self.x]
-            indent = before[:len(before) - len(before.lstrip(" "))]
-            if before.rstrip().endswith(":"):
+            indent = before[:len(before) - len(before.lstrip(" \t"))]
+            if before.rstrip().endswith(":" if self.highlighting == "Python" else ("{", "[", "(")):
                 indent += "    "
         self.insert_text("\n" + indent)
 

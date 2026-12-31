@@ -12,22 +12,41 @@
 #define far_write(...) false
 #define far_write_at(...) false
 #define far_rename(...) false
+#define far_resize(...) false
 #define far_last_error() 0
 #define far_failed(...) (void)0
 #endif
 
-struct node fs_root = { .dir = true, .changed = 1 };
+struct node fs_root = { .dir = true, .changed = 1, .name = "" };
 struct node *fs_graves;
 bool fs_keep_graves;
 size_t fs_limit;
 uint32_t fs_change_count = 1, fs_save_count = 1, fs_count;
-static size_t used;                             /* bytes, limited to 1/4 of RAM */
+static size_t used;                             /* bytes in RAM, limited to 1/4 of it */
+static size_t shared;                           /* and those that stay in the kernel, but also need room on the disk */
 
 static uint32_t now(void) {
     static uint32_t boot;
     if (!boot) boot = clock_epoch() - uptime_ticks() / TIMER_HZ;
     return boot + uptime_ticks() / TIMER_HZ;
 }
+
+struct node *fs_new_node(const char *name, bool dir) {
+    struct node *n = kmalloc(sizeof *n);
+    char *copy = n ? kmalloc(strlen(name) + 1) : NULL;
+    if (!copy) { kfree(n); return NULL; }
+    strlcpy(copy, name, strlen(name) + 1);
+    *n = (struct node){ .name = copy, .dir = dir };
+    return n;
+}
+
+void fs_free_node(struct node *n) {
+    if (!n) return;
+    kfree(n->name);
+    kfree(n);
+}
+
+static size_t weight(const struct node *n) { return sizeof *n + strlen(n->name) + 1; }
 
 /* Link that points at the named child, or where it would be inserted. */
 static struct node **child_link(struct node *dir, const char *name, bool *found) {
@@ -71,7 +90,7 @@ static struct node *find(const char *path) {
 #endif
 static char live_text[4096];                    /* used with preemption disabled */
 
-/* The contents of a file and their size, which only hold until preemption is enabled again. */
+/* The contents of a file that isn't in blocks, and their size, which only hold until preemption is enabled again. */
 static const char *contents(const struct node *n, size_t *size) {
     if (n->live < 2) { *size = n->size; return n->data; }
     *size = proc_text(n->pid, n->live - 2, live_text, sizeof live_text);
@@ -122,7 +141,7 @@ int fs_stat(const char *path) {
     preempt_disable();
     struct node *n = find(path);
     size_t size = 0;
-    if (n && !n->dir) contents(n, &size);
+    if (n && !n->dir) { if (n->body) size = n->size; else contents(n, &size); }
     int r = !n ? FS_NONE : n->dir ? FS_DIR : (int)size;
     preempt_enable();
     return r;
@@ -132,7 +151,7 @@ int fs_stat(const char *path) {
 static char *read_far(const char *path, size_t *size) {
     uint32_t time;
     int length = far_stat(path, &time), n = 1;
-    char *out = length < 0 || (size_t)length > fs_space(&(size_t){ 0 }) ? NULL : kmalloc(length + 1);
+    char *out = length < 0 || (uint32_t)length / 1024 >= fs_space(&(uint32_t){ 0 }) ? NULL : kmalloc(length + 1);
     size_t at = 0;
     while (out && n > 0 && at < (size_t)length) if ((n = far_read_at(path, at, out + at, length - at)) > 0) at += n;
     if (n < 0) { kfree(out); return NULL; }
@@ -146,11 +165,15 @@ char *fs_read(const char *path, size_t *size) {
     preempt_disable();
     struct node *n = find(path);
     size_t length = 0;
-    const char *data = n && !n->dir ? contents(n, &length) : NULL;
+    const char *data = n && !n->dir && !n->body ? contents(n, &length) : NULL;
+    if (n && n->body) length = n->size;
     if (n && !n->dir && (copy = kmalloc(length + 1))) {
-        if (length) memcpy(copy, data, length);
-        copy[length] = 0;
-        *size = length;
+        if (n->body && !body_read(n->body, 0, copy, length)) { kfree(copy); copy = NULL; }
+        else {
+            if (!n->body && length) memcpy(copy, data, length);
+            copy[length] = 0;
+            *size = length;
+        }
     }
     preempt_enable();
     return copy;
@@ -180,13 +203,14 @@ char *fs_list(const char *path) {
 }
 
 static size_t quota(void) {
-    size_t ram = memory_stats().total_pages * (PAGE_SIZE / 4);
+    size_t ram = memory_stats().total_pages * (PAGE_SIZE / 4), most = HEAP_MAX / 2;
+    if (ram > most) ram = most;
     return fs_limit && fs_limit < ram ? fs_limit : ram;
 }
 
 static bool room_for(size_t bytes) {
-    size_t quota_now = quota();
-    return bytes <= quota_now && used <= quota_now - bytes;
+    size_t ram = quota(), all = used + shared + blocks_ram;
+    return bytes <= ram && used + blocks_ram <= ram - bytes && (!fs_limit || (bytes <= fs_limit && all <= fs_limit - bytes));
 }
 
 static bool making_live;                        /* only the kernel makes something in /proc */
@@ -200,13 +224,16 @@ static struct node *create(const char *path, bool dir) {
     struct node **link = lookup(path, &parent, name, &found);
     if (!parent || (!making_live && (parent->live || (found && (*link)->live)))) return NULL;
     if (found) return !dir && !(*link)->dir ? *link : NULL;
-    struct node *n = room_for(sizeof *n) && fs_count < FS_MAX ? kmalloc(sizeof *n) : NULL;
+    struct node *n = room_for(sizeof *n + sizeof name) && fs_count < FS_MAX ? fs_new_node(name, dir) : NULL;
     if (!n) return NULL;
-    *n = (struct node){ .next = *link, .dir = dir, .mtime = now(), .dirty = true, .owner = parent->owner };
-    strlcpy(n->name, name, sizeof n->name);
+    n->next = *link;
+    n->mtime = now();
+    n->dirty = true;
+    n->owner = parent->owner;
+    n->ram = parent->ram || parent->owner || (parent == &fs_root && !strcmp(name, "windows"));
     *link = n;
     fs_count++;
-    used += sizeof *n;
+    used += weight(n);
     return n;
 }
 
@@ -214,6 +241,12 @@ static struct node *create(const char *path, bool dir) {
  * until they change: then cap is 0 and data must not be freed. */
 static void drop_data(struct node *n) {
     if (n->cap) kfree(n->data);
+    else if (n->data) shared -= n->size;
+    body_free(n->body);
+    used -= n->cap;
+    n->data = NULL;
+    n->body = NULL;
+    n->cap = 0;
 }
 
 /* Makes room for size bytes; the contents stay. */
@@ -221,24 +254,62 @@ static bool reserve(struct node *n, size_t size) {
     if (size <= n->cap) return true;
     if (size < n->size) size = n->size;         /* one from the kernel: all of it is copied */
     size_t cap = size < 64 ? 64 : size + size / 2;
-    if (!room_for(cap - n->cap)) cap = size;
-    if (!room_for(cap - n->cap)) return false;
+    size_t kept = blocks_total && !n->ram ? quota() / 16 : 0;      /* for names and lists: a file finds place in blocks, too */
+    if (!room_for(cap - n->cap + kept)) cap = size;
+    if (!room_for(cap - n->cap + kept)) return false;
     char *data = kmalloc(cap);
     if (!data) return false;
     if (n->size) memcpy(data, n->data, n->size);
     drop_data(n);
-    used += cap - n->cap;
+    used += cap;
     n->data = data;
     n->cap = cap;
     return true;
 }
 
+/* From RAM into blocks. */
+static bool make_large(struct node *n) {
+    struct body *body = body_new();
+    if (!body || !body_write(body, 0, n->data, n->size)) { body_free(body); return false; }
+    size_t size = n->size;
+    drop_data(n);
+    n->body = body;
+    n->size = size;
+    n->dirty = true;
+    return true;
+}
+
 static bool put(struct node *n, size_t offset, const char *data, size_t size) {
-    if (size > 0x40000000 || offset > 0x40000000 || !reserve(n, offset + size)) return false;
-    if (offset > n->size) memset(n->data + n->size, 0, offset - n->size);
-    if (size) memcpy(n->data + offset, data, size);
+    if (offset > FS_LONGEST || size > FS_LONGEST - offset) return false;
+    bool can = blocks_total && !n->ram && !blocks_failed;
+    if (!n->body && !((offset + size <= LARGE || !can) && reserve(n, offset + size)) && !(can && make_large(n))) return false;
+    if (n->body) {
+        if (!room_for(((offset + size) / BLOCK + 1) * sizeof *n->body->b / 4) || !body_write(n->body, offset, data, size)) return false;
+    } else {
+        if (offset > n->size) memset(n->data + n->size, 0, offset - n->size);
+        if (size) memcpy(n->data + offset, data, size);
+    }
     if (offset + size > n->size) n->size = offset + size;
     n->mtime = now();
+    n->dirty = true;
+    return true;
+}
+
+/* Other contents instead of those; if there is no room, those stay. */
+static bool replace_contents(struct node *n, const char *data, size_t size) {
+    if (!size) drop_data(n);
+    if (!n->body && (size <= LARGE || n->ram || !blocks_total || blocks_failed) && reserve(n, size)) {
+        n->size = 0;
+        return put(n, 0, data, size);
+    }
+    struct node new = { .name = "", .ram = n->ram };
+    if (!put(&new, 0, data, size)) { drop_data(&new); return false; }
+    drop_data(n);
+    n->data = new.data;
+    n->cap = new.cap;
+    n->body = new.body;
+    n->size = new.size;
+    n->mtime = new.mtime;
     n->dirty = true;
     return true;
 }
@@ -256,12 +327,8 @@ bool fs_write(const char *path, const char *data, size_t size, bool append) {
     bool told;
     if (tell_live(path, data, size, &told)) { preempt_enable(); return told; }
     struct node *n = create(path, false);
-    bool ok = n && reserve(n, append ? n->size + size : size);
-    if (ok) {
-        if (!append) n->size = 0;
-        ok = put(n, n->size, data, size);
-        touch(path);
-    }
+    bool ok = n && (append ? put(n, n->size, data, size) : replace_contents(n, data, size));
+    if (ok) touch(path);
     preempt_enable();
     return ok;
 }
@@ -278,17 +345,35 @@ bool fs_write_at(const char *path, size_t offset, const char *data, size_t size)
     return ok;
 }
 
+/* A file with that many bytes: the rest goes, or zeros come. */
+bool fs_resize(const char *path, size_t size) {
+    if (far_is(path)) return far_resize(path, size);
+    preempt_disable();
+    struct node *n = find(path);
+    bool ok = n && !n->dir && !n->live;
+    if (ok && size >= n->size) ok = put(n, size, "", 0);
+    else if (ok) {
+        ok = n->body ? body_shorten(n->body, size) : reserve(n, n->size);       /* one from the kernel can't change there */
+        if (ok) { n->size = size; n->mtime = now(); n->dirty = true; }
+    }
+    if (ok) touch(path);
+    preempt_enable();
+    return ok;
+}
+
 int fs_read_at(const char *path, size_t offset, char *buf, size_t size) {
     if (far_is(path)) return far_read_at(path, offset, buf, size);
     preempt_disable();
     struct node *n = find(path);
     int r = !n ? FS_NONE : n->dir ? FS_DIR : 0;
     size_t length = 0;
-    const char *data = r ? NULL : contents(n, &length);
+    const char *data = r || n->body ? NULL : contents(n, &length);
+    if (!r && n->body) length = n->size;
     if (offset < length) {
         if (size > length - offset) size = length - offset;
-        memcpy(buf, data + offset, size);
         r = size;
+        if (!n->body) memcpy(buf, data + offset, size);
+        else if (!body_read(n->body, offset, buf, size)) r = FS_DAMAGED;
     }
     preempt_enable();
     return r;
@@ -304,10 +389,15 @@ uint32_t fs_mtime(const char *path) {
     return t;
 }
 
-size_t fs_space(size_t *total) {
-    *total = quota();
-    return used < *total ? *total - used : 0;
+uint32_t fs_space(uint32_t *total) {
+    size_t ram = quota(), taken = used + blocks_ram, all = taken + shared;
+    size_t left = taken < ram ? ram - taken : 0, there = !fs_limit ? left : all < fs_limit ? fs_limit - all : 0;
+    *total = ram / 1024 + blocks_total * (BLOCK / 1024);
+    return (left < there ? left : there) / 1024 + (blocks_free + blocks_waiting) * (BLOCK / 1024);
 }
+
+/* Whether there will be more room for a large file once all is saved. */
+bool fs_room_waits(void) { return blocks_waiting > 0 && blocks_free < 1024; }
 
 bool fs_mkdir(const char *path) {
     if (far_is(path)) return far_change(FAR_MKDIR, path, NULL, 0, NULL, 0);
@@ -354,11 +444,11 @@ static void destroy(struct node *n) {
         destroy(c);
     }
     fs_count--;
-    used -= sizeof *n + n->cap;
+    used -= weight(n);
     drop_data(n);
-    if (!n->id || !fs_keep_graves) { kfree(n); return; }
-    n->data = NULL;                             /* the disk still has to hear of it */
     n->size = 0;
+    if (!n->id || !fs_keep_graves) { fs_free_node(n); return; }
+    /* the disk still has to hear of it */
     n->next = fs_graves;
     fs_graves = n;
 }
@@ -423,7 +513,7 @@ bool fs_window_lasts(const struct node *w) {
     if (!w->dir) return true;
     bool found = false;
     struct node *n = (struct node *)w, **c = child_link(n, "contents", &found);
-    if (!found || (*c)->dir) return false;
+    if (!found || (*c)->dir || (*c)->body) return false;
     const char *text = (*c)->data;
     size_t size = (*c)->size;
     for (size_t i = 0; i < size && text[i] != '\n';) {
@@ -442,7 +532,7 @@ void fs_windows(int pid, char *out, size_t cap) {
     for (struct node *w = all ? all->children : NULL; w; w = w->next) {
         bool found = false;
         struct node **c = w->dir ? child_link(w, "contents", &found) : NULL;
-        if (!w->dir || (w->owner ? w->owner != pid : !found || (*c)->dir || !says_pid(*c, pid))) continue;
+        if (!w->dir || (w->owner ? w->owner != pid : !found || (*c)->dir || (*c)->body || !says_pid(*c, pid))) continue;
         if (used_up + strlen(w->name) + 12 > cap) break;
         used_up += ksnprintf(out + used_up, cap - used_up, "/windows/%s\n", w->name);
     }
@@ -488,6 +578,17 @@ void fs_wait(const char *path, uint32_t seen, bool forever, uint32_t until) {
     irq_restore(f);
 }
 
+static bool holds(const struct node *n, const char *old, size_t size) {
+    static char piece[512];                     /* used with preemption disabled */
+    if (n->size != size) return false;
+    if (!n->body) return !size || !memcmp(n->data, old, size);
+    for (size_t at = 0; at < size; at += sizeof piece) {
+        size_t some = size - at < sizeof piece ? size - at : sizeof piece;
+        if (!body_read(n->body, at, piece, some) || memcmp(piece, old + at, some)) return false;
+    }
+    return true;
+}
+
 /* Writes the file only if it still holds old; without old, always. */
 int fs_replace(const char *path, const char *old, size_t old_size, const char *data, size_t size) {
     if (far_is(path)) {
@@ -497,7 +598,7 @@ int fs_replace(const char *path, const char *old, size_t old_size, const char *d
     }
     preempt_disable();
     struct node *n = find(path);
-    bool same = !old || (n && !n->dir && n->size == old_size && !(old_size && memcmp(n->data, old, old_size)));
+    bool same = !old || (n && !n->dir && !n->live && holds(n, old, old_size));
     int result = !same ? 0 : fs_write(path, data, size, false) ? 1 : -1;
     preempt_enable();
     return result;
@@ -511,6 +612,11 @@ static size_t depth_below(const struct node *n) {
         if (d > longest) longest = d;
     }
     return longest;
+}
+
+static void set_ram(struct node *n, bool ram) {
+    n->ram = ram;
+    for (struct node *c = n->children; c; c = c->next) set_ram(c, ram);
 }
 
 /* Replaces an existing file at the target, but never a folder. */
@@ -529,13 +635,21 @@ bool fs_rename(const char *from, const char *to) {
     if (n && parent && !n->live && !parent->live && n->owner == parent->owner && strlen(to) + depth_below(n) < PATH_CAP) {
         struct node **link = child_link(parent, name, &found);
         struct node *old = found ? *link : NULL;
-        if (!old || (!old->dir && !n->dir)) {
+        char *copy = kmalloc(strlen(name) + 1);
+        if (copy && (!old || (!old->dir && !n->dir))) {
+            strlcpy(copy, name, strlen(name) + 1);
             if (old) { *link = old->next; destroy(old); }
             char old_name[NAME_CAP];
             struct node *old_parent;
             link = lookup(from, &old_parent, old_name, &found);
             *link = n->next;
-            strlcpy(n->name, name, sizeof n->name);
+            used -= weight(n);
+            kfree(n->name);
+            n->name = copy;
+            copy = NULL;
+            used += weight(n);
+            bool ram = parent->ram || parent->owner || (parent == &fs_root && !strcmp(name, "windows"));
+            if (ram != n->ram) set_ram(n, ram);
             link = child_link(parent, name, &found);
             n->next = *link;
             *link = n;
@@ -544,6 +658,7 @@ bool fs_rename(const char *from, const char *to) {
             touch(to);
             ok = true;
         }
+        kfree(copy);
     }
     preempt_enable();
     return ok;
@@ -553,13 +668,21 @@ bool fs_rename(const char *from, const char *to) {
 bool fs_attach(struct node *parent, struct node *n) {
     bool found = true;
     struct node **link = parent->dir && n->name[0] ? child_link(parent, n->name, &found) : NULL;
-    if (found || !room_for(sizeof *n + n->cap) || fs_count >= FS_MAX) return false;
+    if (found || !room_for(weight(n) + n->cap) || fs_count >= FS_MAX) return false;
     n->changed = 1;
+    n->ram = parent->ram || (parent == &fs_root && !strcmp(n->name, "windows"));
     fs_count++;
-    used += sizeof *n + n->cap;
+    used += weight(n) + n->cap;
     n->next = *link;
     *link = n;
     return true;
+}
+
+void fs_settle(struct node *dir) {
+    for (struct node *n = dir->children; n; n = n->next) {
+        if (n->dir) fs_settle(n);
+        else if (!n->body && !n->ram && n->cap && n->size > LARGE && make_large(n)) fs_save_count++;
+    }
 }
 
 void fs_forget(void) {
@@ -583,7 +706,16 @@ extern const struct bundled bundle[];
 
 static uint32_t file_sum(const char *path) {
     struct node *n = find(path);
-    return n && !n->dir ? crc32(0, n->data, n->size) : 0;
+    if (!n || n->dir) return 0;
+    if (!n->body) return crc32(0, n->data, n->size);
+    static char piece[4096];
+    uint32_t sum = 0;
+    for (size_t at = 0; at < n->size; at += sizeof piece) {
+        size_t some = n->size - at < sizeof piece ? n->size - at : sizeof piece;
+        if (!body_read(n->body, at, piece, some)) return 0;
+        sum = crc32(sum, piece, some);
+    }
+    return sum;
 }
 
 /* The checksum that the list has for path; false if it isn't there. */
@@ -607,10 +739,10 @@ static void share(const struct bundled *b) {
     struct node *n = find(b->path);
     if (!n || n->dir) return;
     drop_data(n);
-    used -= n->cap;
     n->data = (char *)b->start;
     n->size = b->end - b->start;
-    n->cap = 0;
+    shared += n->size;
+    n->dirty = true;
 }
 
 static void install(const struct bundled *b) {
@@ -758,7 +890,11 @@ static void install_all(void) {
             kprintf("%s has a new version; yours was kept.\n", b->path);
         struct node *n = find(b->path);         /* the same, but read from the disk */
         size_t length = b->end - b->start;
-        if (n && !n->dir && n->cap && n->size == length && !memcmp(n->data, b->start, length)) share(b);
+        if (n && !n->dir && n->cap && n->size == length && holds(n, b->start, length)) {
+            bool was = n->dirty;
+            share(b);
+            n->dirty = was;
+        }
         p += ksnprintf(p, cap - (p - list), "%08x %s\n", sum, b->path);
     }
     *p = 0;
@@ -805,6 +941,7 @@ static void remove_windows(void) {
 void fs_init(void) {
     if (store_load()) remove_windows();
     install_all();
+    if (blocks_total) fs_settle(&fs_root);      /* from a disk that had no room for blocks before */
     proc_init();
     fs_mkdir("/windows");                     /* unless it is there: programs with limits can't make it */
 }
