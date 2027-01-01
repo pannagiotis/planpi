@@ -25,11 +25,11 @@ JS := ../../third_party/quickjs
 JS_OBJ := $(addprefix $(BUILD)/js/,quickjs.o libregexp.o libunicode.o cutils.o dtoa.o)
 JS_FLAGS := -I js/libc -D_GNU_SOURCE -DCONFIG_VERSION='"$(shell cat $(JS)/VERSION)"'
 
-SRC_C = program.c modweb.c webdom.c webjs.c webhtml.c webcss.c weblayout.c vfs.c stdio.c modplanpi.c modsocket.c modtls.c modssh.c modvt.c modimage.c image.c svg.c webp.c modfont.c font.c modscreen.c modre.c modmt.c moddebug.c compat.c support.c \
+SRC_C = program.c modweb.c webdom.c webjs.c webhtml.c webcss.c weblayout.c vfs.c stdio.c modplanpi.c modmoving.c modsocket.c modtls.c modssh.c modvt.c modimage.c image.c svg.c webp.c modfont.c font.c modscreen.c modre.c modmt.c moddebug.c compat.c support.c \
 	shared/runtime/gchelper_generic.c \
 	shared/timeutils/timeutils.c \
 	$(SRC_LIB_LIBM_DBL_C) $(SRC_LIB_LIBM_DBL_SQRT_SW_C)
-SRC_QSTR += program.c modweb.c vfs.c stdio.c modplanpi.c modsocket.c modtls.c modssh.c modvt.c modimage.c modfont.c modscreen.c modre.c modmt.c moddebug.c compat.c
+SRC_QSTR += program.c modweb.c vfs.c stdio.c modplanpi.c modmoving.c modsocket.c modtls.c modssh.c modvt.c modimage.c modfont.c modscreen.c modre.c modmt.c moddebug.c compat.c
 
 OBJ = $(PY_O) $(addprefix $(BUILD)/, $(SRC_C:.c=.o)) $(TLS_OBJ) $(JS_OBJ) $(BUILD)/tweetnacl.o
 all: $(BUILD)/libpython.a

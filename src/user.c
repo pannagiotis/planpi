@@ -61,7 +61,7 @@ void user_interrupt(struct program *p) { p->user->interrupt = true; }
 bool user_resume(struct frame *f) {
     struct user_frame *u = (struct user_frame *)f;
     struct program *p = task_program();
-    if (task_should_switch()) return false;
+    if (task_should_switch() || task_freezes()) return false;
     if (!p->user->interrupt) return true;
     p->user->interrupt = false;
     if (u->esp < 4 || !user_range(p->space, u->esp - 4, 4, true)) { task_stop(); return false; }
@@ -264,6 +264,7 @@ static int far_call(struct program *p, uint32_t call, const char *path, const ch
         return may_change(p, to, real_to, r == FS_NONE ? ADD : WRITE | REMOVE) && fs_rename(real, real_to);
     }
     case CALL_TAKE: return FS_NONE;
+    case CALL_FINISH: return 0;
     case CALL_RESIZE: return 0;                 /* there is CALL_FAR_RESIZE */
     }
     return 0;
@@ -278,6 +279,7 @@ static bool more_room(bool *tried) {
 
 static int file_call(struct program *p, uint32_t call, uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
     char path[PATH_CAP], other[PATH_CAP];
+    if (call == CALL_CHANGE_WAIT) d -= p->shift;
     if (!take_path(p, a, path)) {
         bool number = call == CALL_STAT || call == CALL_READ || call == CALL_LIST || call == CALL_REPLACE || call == CALL_CREATE || call == CALL_TAKE;
         return number ? FS_NONE : 0;
@@ -286,6 +288,7 @@ static int file_call(struct program *p, uint32_t call, uint32_t a, uint32_t b, u
     bool is_new, ok, tried = false;
     const char *real = view_real(p->view, path, other);
     if (real && far_is(real)) return far_call(p, call, path, real, b, c, d);
+    if (call == CALL_READ || call == CALL_WRITE || call == CALL_WRITE_AT || call == CALL_REPLACE || call == CALL_CREATE || call == CALL_RESIZE) moving_used(p, path);
     switch (call) {
     case CALL_MAY: return may(p, path, b);
     case CALL_FAR_RESIZE: case CALL_FAR_ABOUT: return 0;
@@ -371,6 +374,7 @@ static int file_call(struct program *p, uint32_t call, uint32_t a, uint32_t b, u
         preempt_enable();
         if (r < 0 && more_room(&tried)) goto replace_again;
         return r;
+    case CALL_FINISH: if (may(p, path, WRITE) || made(p, path)) view_finish(p->view, path); return 0;
     case CALL_CREATE:
         preempt_disable();
         if (!may(p, path, LOOK)) r = -1;
@@ -413,7 +417,7 @@ static int net_call(struct program *p, uint32_t call, uint32_t a, uint32_t b, ui
     if (!limits_network(p->limits)) return NET_BAD;
     switch (call) {                             /* those that aren't about a connection */
     case CALL_NET_OPEN: return net_open(a);
-    case CALL_NET_WAIT: net_wait(net_owns(a) ? (int)a : -1, net_owns(a) ? b : 0, c, d); return 0;
+    case CALL_NET_WAIT: net_wait(net_owns(a) ? (int)a : -1, net_owns(a) ? b : 0, c, d - p->shift); return 0;
     case CALL_NET_LOOKUP: {
         char name[256];
         if (!take_text(p, a, name, sizeof name)) return NET_NO_NAME;
@@ -485,9 +489,84 @@ static int launch_asking(const char *path, uint32_t from, size_t size, const cha
     return program_launch(path, args, folder, space, how & (LAUNCH_HERE | LAUNCH_ADMIN));
 }
 
+/* Another program, that this one holds, or makes. Nothing is freed while it looks: it stands still, but could be stopped. */
+static int moving_call(struct program *p, uint32_t what, uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
+    const uint8_t *fpu;
+    char path[PATH_CAP];
+    int r = 0;
+    switch (what) {
+    case MOVING_HOLD: return moving_hold(a);
+    case MOVING_GO: task_thaw(a); return 0;
+    case MOVING_HEAD: {
+        struct moving_head h;
+        if (!moving_head(a, &h)) return 0;
+        give(p, b, &h, sizeof h);
+        return sizeof h;
+    }
+    case MOVING_FILES:                          /* whose, where to, size */
+        need(p, b, c, true);
+        preempt_disable();
+        char *names = task_frozen(a, &fpu) ? kmalloc(c + 1) : NULL;
+        if (names) {
+            size_t size = moving_files(a, program_of(a), names, c);
+            user_open();
+            if (size < c) memcpy((void *)b, names, size);
+            user_shut();
+            r = size;
+            kfree(names);
+        }
+        preempt_enable();
+        return r;
+    case MOVING_GET: case MOVING_PUT:           /* whose, address there, here, size */
+        if (d > 1u << 20) return 0;
+        need(p, c, d, what == MOVING_GET);
+        preempt_disable();
+        if (what == MOVING_GET ? task_frozen(a, &fpu) != NULL : task_made(a)) r = user_space_copy(program_of(a)->space, b, (char *)c, d, what == MOVING_PUT);
+        preempt_enable();
+        return r;
+    case MOVING_MAKE: {
+        struct moving_make m;
+        struct moving_head h;
+        struct view *view;
+        char space[NAME_CAP], line[PATH_CAP];
+        take(p, &m, a, sizeof m);
+        take(p, &h, m.head, sizeof h);
+        h.path[PATH_CAP - 1] = h.folder[PATH_CAP - 1] = 0;
+        size_t size = text_size(p, m.args, 65536), windows = text_size(p, m.windows, 65536);
+        if (p->view || !take_text(p, m.space, space, sizeof space)) return MOVE_FORBIDDEN;
+        if (size == 65536 || windows == 65536) return MOVE_WRONG;
+        preempt_disable();                      /* being stopped now would leave things behind */
+        r = MOVE_WRONG;
+        char *text = kmalloc(size + windows + 2), *names = text + size + 1;
+        if (!text) r = MOVE_MEMORY;
+        else if (!view_load(space, &view)) {
+            user_open();
+            memcpy(text, (const void *)m.args, size);
+            memcpy(names, (const void *)m.windows, windows);
+            user_shut();
+            text[size] = names[windows] = 0;
+            bool ok = true, second = false;
+            for (const char *s = names; ok && *s; second = !second) {
+                size_t n = 0;
+                while (*s && *s != '\n') { if (n < PATH_CAP - 1) (second ? path : line)[n++] = *s; else ok = false; s++; }
+                (second ? path : line)[n] = 0;
+                if (*s) s++;
+                if (ok && second) ok = is_window(line) && is_window(path) && view_window(view, line, path);
+            }
+            if (ok && !second) r = moving_make(&h, text, view); else kfree(view);
+        }
+        kfree(text);
+        preempt_enable();
+        return r;
+    }
+    case MOVING_OWN: return task_made(a) && take_path(p, b, path) && is_window(path) && fs_own(path, a);
+    }
+    broken("number");
+}
+
 static int free_call(struct program *p, uint32_t call, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e) {
     char path[PATH_CAP], folder[PATH_CAP], name[NAME_CAP];
-    if (p->limits) return call == CALL_KILL || call == CALL_SCREEN_OPEN ? 0 : call == CALL_LEND ? 1 : -1;
+    if (p->limits) return call == CALL_KILL || call == CALL_SCREEN_OPEN || call == CALL_SNAPSHOT ? 0 : call == CALL_MOVING ? MOVE_FORBIDDEN : call == CALL_LEND ? 1 : -1;
     switch (call) {
     case CALL_START: {                          /* path, arguments, folder, space or 0, how */
         size_t size = text_size(p, b, 65536);
@@ -510,6 +589,14 @@ static int free_call(struct program *p, uint32_t call, uint32_t a, uint32_t b, u
     case CALL_LEND: return (int)a == task_pid() || program_lend(a);
     case CALL_KILL: return rights_over(a) && task_kill(a);
     case CALL_PASSWORD: return admin_ask(NULL, false);
+    case CALL_MOVING: return moving_call(p, a, b, c, d, e);
+    case CALL_SNAPSHOT: {                       /* where its name goes: 16 bytes */
+        char made_as[16] = "";
+        need(p, a, sizeof made_as, true);
+        int r = store_snapshot(made_as);
+        give(p, a, made_as, sizeof made_as);
+        return r;
+    }
     case CALL_SHELL: {
         struct user_shell s;
         char line[LINE_CAP], in[PATH_CAP], out[PATH_CAP], terminal[sizeof p->terminal];
@@ -657,12 +744,12 @@ static uint32_t answer(struct frame *f, struct program *p) {
         return 0;
     }
     case CALL_TIME: {
-        uint64_t t = uptime_us();
+        uint64_t t = uptime_us() + (int64_t)(int32_t)p->shift * (1000000 / TIMER_HZ);
         f->edx = t >> 32;
         return t;
     }
     case CALL_CLOCK: return clock_epoch();
-    case CALL_SLEEP: task_sleep(a); return 0;
+    case CALL_SLEEP: task_rest(a); return 0;
     case CALL_INTERRUPTED: return task_interrupted();
     case CALL_TASK: {                           /* slot, where to; with limits, there is only the program itself */
         struct task t;

@@ -229,6 +229,47 @@ def cat(vm):
     check("catclock: the cat is there", look(x + 101, y + 24 + 45) == 0x202020 and look(x + 11, y + 24 + 10) == 0xFFFFEA, hex(look(x + 101, y + 69)))
     vm.run("write /windows/catclock/events close")
     until(vm, "catclock: closed", "ps", "^(?!.*catclock)")
+    xclock(vm, m)
+
+
+def xclock(vm, m):
+    draw = "import sys; sys.path.insert(0, '/apps'); import xclock; d = xclock.draw(200, 200, %s); p = lambda x, y: sum(d[-120000:][(y * 200 + x) * 3:][:3]) < 500; print('HANDS', [p(*a) for a in ((100, 50), (150, 100), (100, 150), (50, 100), (130, 100), (100, 130), (100, 22))])"
+    for when, right in ("3, 0", [1, 0, 0, 0, 1, 0, 0]), ("18, 0", [1, 0, 0, 0, 0, 1, 0]), ("6, 15", [0, 1, 0, 0, 1, 0, 0]), ("6, 15, 0", [1, 1, 0, 0, 1, 0, 1]):
+        text = out(vm, 'python -c "' + draw % when + '"')
+        check("xclock: the hands at " + when, f"HANDS {[bool(n) for n in right]}" in text, text)
+    contents = "cat /windows/xclock/face/contents"
+    vm.run("/apps/xclock.py &")
+    until(vm, "xclock: a picture", contents, "kind: picture")
+    look = "python -c \"import binascii; d = open('/windows/xclock/face/picture.ppm', 'rb').read(); print(d[:12], binascii.crc32(d))\""
+    a = out(vm, look)
+    check("xclock: of the window's size", "164 164" in a, a)
+    vm.run("python -c \"import window; window.change('/windows/xclock', x=300, y=40, width=300, height=200)\"")
+    until(vm, "xclock: another size", look, "300 200")
+    time.sleep(0.5)
+    dots = m.pixels()[2]
+    check("xclock: it is seen", any(dots(x, 40 + 24 + 6 + 3) == 0 for x in range(440, 462)) and dots(310, 80) == 0xFFFFFF, [hex(dots(x, 73)) for x in range(440, 462)])
+    vm.run("echo menu 1 face >> /windows/xclock/events")
+    until(vm, "xclock: seconds", contents, "Without seconds")
+    seen = set()
+    for _ in range(12):
+        seen.add(out(vm, look))
+        time.sleep(0.3)
+    check("xclock: they go on", len(seen) >= 3, seen)
+    vm.run("echo menu 0 face >> /windows/xclock/events")
+    until(vm, "xclock: digital", contents, r"text \d+ \d+ 170 sans #000000 \w{3} \d\d \w{3} 20\d\d  \d\d:\d\d:\d\d")
+    vm.run("echo close >> /windows/xclock/events")
+    until(vm, "xclock: closed", "ps", "^(?!.*xclock)")
+    vm.run("/apps/xclock.py -update 60 &")
+    until(vm, "xclock: as it was, but without seconds", contents, r"20\d\d  \d\d:\d\d\s*$")
+    vm.run("python -c \"import window; window.change('/windows/xclock', x=20, y=40)\"")
+    time.sleep(1)
+    if "SHOTS" in os.environ:
+        vm.run("/apps/xclock.py -analog -update 1 &")
+        time.sleep(3)
+        m.pixels()
+        shutil.copy(vm.tmp.name + "/screen.ppm", os.environ["SHOTS"] + "/xclock.ppm")
+        print(vm.run("ps"))
+    check("xclock: says what it can do", "usage" in vm.run("/apps/xclock.py -x"))
 
 
 if __name__ == "__main__":

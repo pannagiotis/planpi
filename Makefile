@@ -7,7 +7,7 @@ QEMU   ?= qemu-system-i386
 DISK   ?= disk.img
 # How large it is made. The file on your computer only takes what is really in it. One that is smaller grows, with all that it has.
 DISK_SIZE ?= 4G
-OLD_DISK = $(DISK:.img=)-before-0.48.img
+OLD_DISK = $(DISK:.img=)-before-0.49.img
 # rdrand: the CPU's random numbers, for encryption. smep, smap, umip: see memory.c. aes, pclmulqdq: fast encryption. The card reaches the network as a program on this computer would.
 comma := ,
 MACHINE ?= -cpu qemu32,+rdrand,+smep,+smap,+umip,+ssse3,+sse4.1,+aes,+pclmulqdq -rtc base=localtime -nic user,model=e1000
@@ -86,11 +86,11 @@ $(BUNDLE): $(shell find $(ROOT) -not -path '*__pycache__*') Makefile
 	$(CC) -m32 -c $(BUNDLE:.o=.s) -o $@
 
 # The disk keeps Plan Π's files. "make clean" leaves it; delete it to start afresh.
-# One from before 0.48 is copied first, since earlier versions can't read what this one makes of it.
+# One from before 0.49 is copied first, since earlier versions can't read what this one makes of it.
 .PHONY: disk
 disk:
 	@if [ ! -e $(DISK) ]; then truncate -s $(DISK_SIZE) $(DISK); \
-	elif head -c 24 $(DISK) | grep -aq ' disk 1$$'; then \
+	elif head -c 24 $(DISK) | grep -aq ' disk [12]$$'; then \
 	  [ -e $(OLD_DISK) ] || { cp --sparse=always $(DISK) $(OLD_DISK:.img=.part.img) && mv $(OLD_DISK:.img=.part.img) $(OLD_DISK) && echo "$(DISK) is kept as it was in $(OLD_DISK)"; }; fi
 	@truncate -s '>$(DISK_SIZE)' $(DISK)
 

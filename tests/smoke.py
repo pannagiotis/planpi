@@ -100,7 +100,7 @@ class VM:
             self.type("\x04")
             self.prompt()
 
-    SYSTEM = re.compile(r"(write|rm|mkdir|cp|mv) (.* )?/(limits|lib|bin|apps|machines|ftp(?!/files))\b[^ ]*( [^/]*)?$|write /(limits|lib|bin|apps|machines|ftp)/|.*>>? ?/(limits|lib|bin|apps|machines|ftp(?!/files))/|machine (add|remove|allow|stats) |ftp (on|allow|address|user|remove|tls)\b|/passive.py")
+    SYSTEM = re.compile(r"(write|rm|mkdir|cp|mv) (.* )?/(limits|lib|bin|apps|machines|ftp(?!/files))\b[^ ]*( [^/]*)?$|write /(limits|lib|bin|apps|machines|ftp)/|.*>>? ?/(limits|lib|bin|apps|machines|ftp(?!/files))/|machine (moves|add|remove|allow|stats) |ftp (on|allow|address|user|remove|tls)\b|/passive.py")
 
     def run(self, line):
         if not getattr(self, "is_usual", True) and "administrator" not in self.shown and self.SYSTEM.match(line):        # preparing a test
@@ -606,6 +606,10 @@ def main(kernel):
         vm.close()
 
     import disk
+    from snapshots import snapshots
+    snapshots(kernel)
+    from snapwindow import snapwindow
+    snapwindow(kernel)
     disk.main(kernel)
     from memory import memory
     memory(kernel)
@@ -648,6 +652,8 @@ def main(kernel):
     faces(kernel)
     from mail import mail
     mail(kernel)
+    from games import games
+    games(kernel)
     from stats import stats
     stats(kernel)
     from debugger import debugger
@@ -672,6 +678,8 @@ def main(kernel):
     scp(kernel)
     from machines import machines
     machines(kernel)
+    from moving import moving
+    moving(kernel)
     from ftp import after_a_restart, encrypted, ftp
     ftp(kernel)
     encrypted(kernel)

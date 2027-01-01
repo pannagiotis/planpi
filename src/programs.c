@@ -2,8 +2,6 @@
  * Python interpreter's variables (see user.c); the kernel itself contains no Python. */
 #include "program.h"
 
-#define USER_KERNEL_STACK (64u << 10)           /* for its system calls */
-
 void program_free(void *which) {
     struct program *p = which;
     program_ended(p);
@@ -11,6 +9,8 @@ void program_free(void *which) {
     kfree(p->view);
     kfree(p->args);
     kfree(p->user);
+    kfree(p->used);
+    kfree(p->arrival);
     user_space_free(p->space);
     kfree(p);
 }

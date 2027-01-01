@@ -491,7 +491,7 @@ int net_ready(int h, int what) {
 /* Returns when the connection is ready, at the tick until, or for Ctrl-C. what is 0: at any news. */
 void net_wait(int h, int what, bool forever, uint32_t until) {
     uint32_t f = irq_save();
-    if ((!what || !net_ready(h, what)) && (forever || (int32_t)(until - uptime_ticks()) > 0) && !task_interrupted()) {
+    if ((!what || !net_ready(h, what)) && (forever || (int32_t)(until - uptime_ticks()) > 0) && !task_freezing() && !task_interrupted()) {
         if (forever) task_wait_on(&activity);
         else task_wait_until(&activity, until);
     }
@@ -553,6 +553,12 @@ int net_lookup(const char *name, uint32_t *ip) {
 }
 
 /* The net task does the rest: this may be an interrupt that came in the middle of lwIP. */
+int net_count(int pid) {
+    int n = 0;
+    for (int i = 0; i < MAX_CONNECTIONS; i++) if (connections[i].owner == pid && !connections[i].orphan) n++;
+    return n;
+}
+
 void net_program_ended(int pid) {
     bool any = false;
     for (int i = 0; i < MAX_CONNECTIONS; i++) if (connections[i].owner == pid) any = connections[i].orphan = true;

@@ -117,6 +117,8 @@ bool limits_load(const char *program, const struct view *v, struct limits **out)
     return true;
 }
 
+bool limits_own(const struct limits *l) { return l && l->file; }
+
 size_t limits_memory(const struct limits *l) {
     size_t ram = memory_stats().total_pages, most = USER_HEAP_END - USER_HEAP;       /* 2 GiB of RAM is more than half of what size_t can say */
     size_t part = ram / 100 * (l && l->part ? l->part : 12) * PAGE_SIZE, least = l && l->memory ? (size_t)l->memory << 20 : USER_USUAL;
@@ -171,7 +173,7 @@ bool limits_room(size_t size) {                 /* the last quarter of the space
 /* ---- the rights of programs that aren't the administrator's ---- */
 bool shell_admin;
 
-static struct program *program_of(int pid) {
+struct program *program_of(int pid) {
     struct task t;
     for (int i = 0; i < MAX_TASKS; i++) if (task_info(i, &t) && t.pid == pid) return t.program;
     return NULL;
@@ -233,7 +235,13 @@ static const struct limits *everyone(void) {
 }
 
 bool rights_allow(const char *path, int what, const struct limits *own, bool rules) {
-    if (within(path, "/admin")) return false;
+    if (within(path, "/admin") || within(path, "/recovered")) return false;     /* nobody knows whose that was */
+    if (within(path, SNAPSHOTS)) {              /* what is hidden now is hidden there, too: /snapshots/2026/1231/home/... */
+        if (what & (WRITE | ADD | REMOVE)) return false;
+        const char *rest = path + strlen(SNAPSHOTS);
+        for (int i = 0; i < 2 && *rest; i++) for (rest++; *rest && *rest != '/'; rest++) { }
+        return !*rest || rights_allow(rest, what, own, rules);
+    }
     if (!window_allows(path, what)) return false;
     if (within(path, "/proc")) return true;           /* proc.c looks itself who may do what */
     preempt_disable();

@@ -80,7 +80,7 @@ On the desktop:
 A program can run on one machine and have its windows on another. Here Files and the Editor are programs of the machine
 "ann" and show its files, and `stats` shows both machines side by side. The connection is encrypted, and each machine decides what the other may do.
 Two of them run on one computer with `make run` and `make second`. In rio, windows from another machine have an
-orange edge. [More](#other-machines)
+orange edge. A program that is running, such as a game, can also [move to the other machine](#moving-a-running-program) and go on there. [More](#other-machines)
 
 ### A word processor
 
@@ -110,7 +110,9 @@ colors, also when they are mixed in one page.
 ### A disk that keeps your files
 
 Files can be larger than the memory, up to 2 GB. Changes are saved about a second later, and are written so that a crash
-leaves the files as they were at the last save. Each block of a large file has a checksum: damage is noticed. [More](#disk)
+leaves the files as they were at the last save. Everything on it has a checksum: damage is noticed, and what can be saved is
+repaired at the next start. Once a day a [snapshot](#snapshots) keeps how all files are, as in Plan 9: `yesterday -c letter.txt` brings one back.
+[More](#disk)
 
 ### And also
 
@@ -204,7 +206,8 @@ The desktop's menu has a browser for the web: [WINDOWS.md](WINDOWS.md#browser).
 | `src/screen.c`, `src/draw.c` | graphics mode, mouse; drawing |
 | `src/line.c` | typing a line: moving, history, Tab; for the shell, and once more in programs for Python's prompt |
 | `src/fs.c` | tree of folders and files |
-| `src/store.c`, `src/blocks.c`, `src/disk.c` | [the disk](#disk): saving the tree; contents of large files; IDE disk driver |
+| `src/store.c`, `src/blocks.c`, `src/disk.c` | [the disk](#disk): saving the tree, and repairing it; contents of large files; IDE disk driver |
+| `src/snapshots.c`, `root/lib/snapshot_files.py` | [snapshots](#snapshots) |
 | `src/proc.c` | [/proc](#running-programs-proc) |
 | `src/net.c`, `src/e1000.c` | connections and the folder `/net`; network card |
 | `src/limits.c` | what a program may do |
@@ -212,6 +215,7 @@ The desktop's menu has a browser for the web: [WINDOWS.md](WINDOWS.md#browser).
 | `src/spaces.c`, `root/lib/space_files.py` | what names of files mean to a program; the files in `/home/spaces` |
 | `src/programs.c` | starts and ends programs |
 | `src/user.c`, `src/user/` | user mode: the system calls, on the kernel's side and on the program's |
+| `src/moving.c`, `root/lib/moving.py` | [programs that go on on another machine](#moving-a-running-program) |
 | `src/random.c` | random numbers for encryption |
 | `src/shell.c` | command shell |
 | `src/python/` | what connects MicroPython to Plan Π, and the `planpi` module |
@@ -232,7 +236,8 @@ The desktop's menu has a browser for the web: [WINDOWS.md](WINDOWS.md#browser).
 | `root/apps/term9.py`, `root/lib/panes.py` | [term9](WINDOWS.md#term9), a terminal that is a text; what it has in common with acme |
 | `root/apps/mail.py`, `root/bin/maild.py`, `root/bin/mailpage.py`, `root/bin/mailget.py`, `root/lib/mailtext.py`, `imap.py`, `mailaccount.py` | [Mail](WINDOWS.md#mail): the window, the limited programs that talk to the servers, that make pictures of pages, and that get the pictures in them, what mail is made of; the last three also for faces |
 | `root/apps/faces.py`, `root/bin/facesd.py` | [faces](WINDOWS.md#faces): the window, and the limited program that asks the mail server |
-| `root/apps/catclock.py` | the cat |
+| `root/apps/catclock.py`, `root/apps/xclock.py` | the cat, and [xclock](WINDOWS.md#xclock) |
+| `root/apps/Games/`, `root/lib/games.py` | the [games](WINDOWS.md#games); what they keep in `/home/games` |
 | `root/apps/stats.py` | [stats](WINDOWS.md#stats): graphs of what the machine is doing |
 | `root/apps/debugger.py`, `root/bin/debugrun.py`, `src/python/moddebug.c` | the [debugger](WINDOWS.md#debugger): its window, an Editor with more around it; the program that runs another one step by step; the interpreter's part |
 | `root/apps/calendar.py` | the calendar |
@@ -329,6 +334,7 @@ Settings are files in the folder `/home/settings`:
 | `accent: #2F6FD0` | color of titles and selections |
 | `clock: 24` | or `12` |
 | `start: rio` | or `desktop`, `console`: [what comes at the start](#plan-π) |
+| `snapshots: daily` | or `off`: whether [how the files are](#snapshots) is kept once a day |
 | `wait: 4` | seconds in which a key chooses another one, up to 60; 0: none |
 | `ftp: off` | or `on`: the [FTP server](#ftp-server) |
 | `machines: off` | or `on`: [windows on other machines](#other-machines) |
@@ -663,10 +669,11 @@ shell, `machine --help` says how to do the same:
 
 | | |
 |---|---|
-| `/machines/bob` | the address, port and key of a machine, and what is allowed; `windows here`, `windows there`, `may start`, `stats` |
+| `/machines/bob` | the address, port and key of a machine, and what is allowed; `windows here`, `windows there`, `may start`, `may move here`, `stats` |
 | `/far/bob/windows` | windows that go to bob, folders like those in `/windows`; it exists while there is a connection |
 | `/far/bob/apps` | the programs of bob that can be started from here |
 | `/home/spaces/from-bob`, `/home/shared/bob` | what programs that bob starts here can use, and their files |
+| `/home/spaces/moved-bob`, `/home/shared/bob/home` | the same for programs that have moved here from bob |
 | `/far/bob/clipboard`, `/far/bob/state` | what is copied and pasted there; how the connection is |
 | `/far/bob/stats`, `/far/bob/look` | what bob is doing, as its `/proc/stats` says; writing something into `look` gets it again |
 | `/home/spaces/on-bob` | a [space](#spaces) where `/windows` is `/far/bob/windows`. Add your own lines to hide files or make them readable only |
@@ -680,6 +687,31 @@ shell, `machine --help` says how to do the same:
   when you paste into such a window.
 - If a program doesn't answer, closing its window twice removes the window, but only `kill` on its
   own machine stops it.
+
+### Moving a running program
+
+A program that is running can go on on the other machine exactly as it is: you begin a game on one computer and
+continue on the other. Or a copy of it goes on there, and both run from then on.
+
+0. The two are connected as above; it doesn't matter which of them may have windows on the other.
+1. On the machine that it goes to: Machines, "Change", "Programs that run there may move to this machine: yes".
+2. On the one where it runs: Machines, choose the other one, "Move a running program there", and then "Move" or "Copy".
+
+In the shell: `machine moves ann yes` on bob; on ann `machine move bob blocks` or `machine copy bob blocks`. The program is named by its
+name, its number, or the title of its window.
+
+- **Its files:** copies of the files in `/home` that it has used go along (not those in `/home/settings`). On bob they are in `/home/shared/ann/home`, and the
+  program finds them there under their usual names. Your own files on bob aren't touched, and the files on ann don't change any more: what it
+  saves is on bob. Up to 16 MB each and 32 MB together; `-n` at the end of the command, or the button in the window, leaves them out.
+- If anything goes wrong, the program just goes on where it was. It only ends there when it runs on the other machine.
+- Both machines need exactly the same Plan Π, the same `build/planpi.elf`: otherwise it says so.
+- Connections to the network stay behind, and so does a terminal that the program was started in. So games, editors and tools
+  can move; a browser, mail or ssh can't be continued usefully.
+- These can't move: programs of the administrator, those with a file in `/limits`, the desktop, and programs that wait for another
+  program or for the keyboard in a terminal.
+- There, it is [limited](#limits-for-programs): it has its windows and the copies of its files, no network, and nothing else of that machine. The
+  space `/home/spaces/moved-ann` says so; you can add lines to it, for example for `/clipboard`, but not take the limits away.
+- **What the program has in memory goes along**, too. Only move programs to machines that you trust with it.
 
 Who can do what:
 
@@ -721,10 +753,44 @@ quarter of it; when that is full, they go into blocks, too. There can be 60000 f
 - A block that changes is written to a new place. The old one is only used again when the disk has everything that belongs to
   the new version. So all files are as at the last save, about a second before.
 - Each block has a checksum. If the disk gives back something else than what was written, programs get an error and not wrong contents.
+- When a program writes a file anew, the disk keeps the old contents until the program has closed the file, or has ended. So
+  after a crash in the middle there is the old file, and not the first half of the new one.
 - What a program had not written yet, such as a text in the Editor that wasn't saved, is gone.
 
-**Disks of versions until 0.47** are read as they are. `make run` first copies such a `disk.img` to
-`disk-before-0.48.img`, since those versions can't read it any more after the first change, and then makes it larger. Delete the copy when you don't need it.
+**A damaged disk** is repaired at the start, without a question. A message says so, and `/recovered/report` says
+what was found; `sudo` is needed to look into `/recovered`. Files whose names or folders are lost are there, under a number. If a part of a large file
+is lost, the rest of it can still be read, and a program that comes to the lost part gets an error. Programs of Plan Π that
+are damaged are installed again. That helps against a disk that has lost something, not against one that is broken: for
+that, copy `disk.img` to somewhere else now and then, while Plan Π is off.
+
+### Snapshots
+
+A snapshot is how all files were at one moment, as in Plan 9. One is made with the first change of each day, and `snapshot` makes one more.
+They are folders in which nothing can be changed:
+
+    /snapshots/2026/1231/home/documents/letter.txt      on December 31
+    /snapshots/2026/1231-1/home/...                     the first that was made by hand on that day
+
+In a window: **Snapshots** in the menu shows them, and brings files back; in Files, the right button on a file has "Earlier versions".
+
+| | |
+|---|---|
+| `snapshot` | keeps how everything is now |
+| `snapshot list`, `snapshot remove 2026/1231-1` | which there are; removes one, with the administrator's password |
+| `snapshot daily off` | none by itself; or `on` |
+| `yesterday letter.txt` | where the file is in the last snapshot; `-c` brings it back, `-d` shows what has changed since, `-n 7` goes back at least 7 days |
+| `versions letter.txt` | all versions of it, with their dates; `-d`: with what has changed |
+| `cp /snapshots/2026/1231/home/... .` | they are files like all others |
+
+- They take only the room of what has changed since. When less than a tenth of the disk is free, the oldest daily ones go;
+  7 always stay, and so do those made by hand.
+- **What you delete is still in the snapshots.** To get rid of a password or a private letter, also remove the snapshots that have it.
+- The rights are those of the files: what a program may not read, it can't read in a snapshot either. Windows, `/proc`, `/far` and `/net` aren't in them.
+- They are on the same disk. They help when a file was deleted or changed by mistake, not when the disk is gone.
+- On your own computer: `python3 tools/disk.py disk.img extract FOLDER 2026/1231`.
+
+**Disks of older versions** are read as they are. `make run` first copies such a `disk.img` to
+`disk-before-0.49.img`, since those versions can't read it any more after the first change, and then makes it larger. Delete the copy when you don't need it.
 
 Plan Π only uses a disk that is empty or its own. If it can't use the disk,
 it says so and works without saving.
@@ -780,7 +846,7 @@ over the browser could also still do what its limits allow: see what you do in i
     make test         # boots Plan Π and drives the shell, commands, keyboard, editor, desktop, disk,
                       # network, limits (with a hostile program), browser (with hostile pages) and
                       # user mode (with machine code that tries to break out; needs gcc), sizes of
-                      # the screen, the Writer, FTP server, two machines together, the FTP window (with servers that lie), pip (with an index that lies),
+                      # the screen, the Writer, FTP server, two machines together, programs that move from one to the other (also damaged ones), the FTP window (with servers that lie), pip (with an index that lies),
                       # ssh and far (with servers that lie)
     make test-python  # MicroPython's test suite in Plan Π, without limits and with, compared with CPython
     make fuzz         # damaged programs and random calls, on this computer, with

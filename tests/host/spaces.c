@@ -23,6 +23,7 @@ void task_wake(const void *c) { }
 void task_wait_on(const void *c) { }
 void task_wait_until(const void *c, uint32_t t) { }
 bool task_interrupted(void) { return false; }
+int task_pid(void) { return 1; }
 const char activity;
 
 #define CHECK(ok) do { if (!(ok)) { fprintf(stderr, "%s:%d: %s\npath %s, other %s, the space:\n%s\n", __FILE__, __LINE__, #ok, path, other, text); abort(); } } while (0)

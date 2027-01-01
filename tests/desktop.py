@@ -445,14 +445,14 @@ def use(vm):
     m.click(40, 26 + 4 + 2 * 24 + 12)                           # the third: Acme and Browser come first
     until("the menu starts programs", "ls /windows", "Calculator/")
     out = vm.run("ls /apps")
-    row = out.count(".py")                                      # Settings comes after the programs
+    row = out.count(".py") + 1                                  # Settings comes after the programs and Games
     m.click(20, 10)
     m.click(40, 26 + 4 + row * 24 + 12)
     m.move(200 + 40, 26 + 4 + row * 24 + 12)                    # into it, and then down
     m.click(200 + 40, 26 + 4 + (row + 1) * 24 + 12)
     until("a folder of programs is a menu beside it", "ls /windows", "Background/")
     vm.run("rm -r /windows/Background")
-    vm.keys("meta_l", "s", "s", "s", "s", "right", "g", "ret")       # Spaces, SSH, stats, Settings
+    vm.keys("meta_l", "s", "s", "s", "s", "s", "right", "g", "ret")  # snapshots, Spaces, SSH, stats, Settings
     until("and works with the keyboard", "ls /windows", "General settings/")
     vm.run("rm -r '/windows/General settings'")
 

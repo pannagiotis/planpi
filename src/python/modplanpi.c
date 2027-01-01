@@ -443,6 +443,17 @@ static mp_obj_t planpi_sync(void) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(planpi_sync_obj, planpi_sync);
 
+/* snapshot(): how all files are now, to look at later; returns its folder. an OSError if the disk has no room for it, or there is none */
+static mp_obj_t planpi_snapshot(void) {
+    char name[16], path[40];
+    int r = store_snapshot(name);
+    mp_handle_pending(MP_HANDLE_PENDING_CALLBACKS_AND_EXCEPTIONS);
+    if (r != SNAPSHOT_MADE) mp_raise_OSError(r == SNAPSHOT_FULL ? MP_ENOSPC : r == SNAPSHOT_NONE ? MP_ENODEV : MP_EIO);
+    ksnprintf(path, sizeof path, "/snapshots/%s", name);
+    return mp_obj_new_str(path, strlen(path));
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(planpi_snapshot_obj, planpi_snapshot);
+
 /* append(path, text): adds to the end of a file in one step, creating it if needed */
 static mp_obj_t planpi_append(mp_obj_t path_in, mp_obj_t text_in) {
     char path[PATH_CAP];
@@ -509,6 +520,7 @@ static const mp_rom_map_elem_t planpi_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_Watch), MP_ROM_PTR(&type_watch) },
     { MP_ROM_QSTR(MP_QSTR_replace), MP_ROM_PTR(&planpi_replace_obj) },
     { MP_ROM_QSTR(MP_QSTR_sync), MP_ROM_PTR(&planpi_sync_obj) },
+    { MP_ROM_QSTR(MP_QSTR_snapshot), MP_ROM_PTR(&planpi_snapshot_obj) },
     { MP_ROM_QSTR(MP_QSTR_append), MP_ROM_PTR(&planpi_append_obj) },
     { MP_ROM_QSTR(MP_QSTR_take), MP_ROM_PTR(&planpi_take_obj) },
     INT(WIDTH, SCREEN_W), INT(HEIGHT, SCREEN_H),

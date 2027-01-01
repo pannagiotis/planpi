@@ -3,6 +3,7 @@
  * What the disk already knows is never written over. A block that changes gets a new place, and the old one is only
  * free again after the batch that no longer names it (store.c) is on the disk. So when the power goes, all blocks of the
  * batch before are still there. Each has a checksum: a damaged one is noticed, and gives an error instead of wrong bytes.
+ * Snapshots (snapshots.c) keep blocks as well: those are never free, and never written, as long as one names them.
  *
  * Everything here runs with preemption disabled, except blocks_give_back(). */
 #include "node.h"
@@ -15,13 +16,16 @@ struct cached { struct cached *newer, *older; struct body *body; uint32_t index;
 uint32_t blocks_total, blocks_free, blocks_waiting, blocks_ram;
 bool blocks_failed, blocks_unflushed;
 static uint32_t first_sector, hint;
-static uint32_t *used, *gone, *leaving;         /* one bit each: in use; no longer, since the last batch; since the one being written */
+static uint32_t *used, *gone, *leaving;         /* one bit each: in use by files; no longer, since the last batch; since the one being written */
+static uint32_t *kept, *anew;                   /* named by a snapshot; the same, while it is found out again */
 static uint32_t gone_count, leaving_count;
 static struct cached *slots, *spare, *newest, *oldest;
 static uint32_t most, in_ram, dirty_count, dirty_most;
 static volatile bool busy;                      /* somebody holds a block: none may be given back */
 
 static bool bit(const uint32_t *map, uint32_t i) { return map[i / 32] >> (i % 32) & 1; }
+
+static void drop_slot(struct cached *c);
 
 /* sectors: from first on, for blocks. Nothing is used yet. */
 bool blocks_init(uint32_t first, uint32_t sectors) {
@@ -30,13 +34,19 @@ bool blocks_init(uint32_t first, uint32_t sectors) {
     most = pages / 4 / (BLOCK / PAGE_SIZE);
     if (most < LEAST) most = LEAST;
     dirty_most = most / 4 < 512 ? most / 4 : 512;
-    char *room = kmalloc(3 * bytes + most * sizeof *slots);
-    if (!room) return false;
-    memset(room, 0, 3 * bytes + most * sizeof *slots);
+    static char *room;                          /* it starts again when the disk is repaired */
+    while (oldest) drop_slot(oldest);
+    kfree(room);
+    newest = spare = NULL;
+    gone_count = leaving_count = blocks_waiting = 0;
+    if (!(room = kmalloc(5 * bytes + most * sizeof *slots))) return false;
+    memset(room, 0, 5 * bytes + most * sizeof *slots);
     slots = (struct cached *)room;
     used = (uint32_t *)(slots + most);
     gone = used + bytes / 4;
     leaving = gone + bytes / 4;
+    kept = leaving + bytes / 4;
+    anew = kept + bytes / 4;
     for (uint32_t i = 0; i < most; i++) { slots[i].older = spare; spare = &slots[i]; }
     first_sector = first;
     blocks_total = blocks_free = count;         /* they count from 1: 0 is one that only has zeros, and no place */
@@ -49,8 +59,8 @@ static uint32_t sector_of(uint32_t block) { return first_sector + (block - 1) * 
 static uint32_t take_block(void) {
     if (!blocks_free) return 0;
     for (uint32_t i = hint;; i = i >= blocks_total ? 1 : i + 1) {
-        if (!(i % 32) && used[i / 32] == ~0u && i + 31 <= blocks_total) { i += 31; continue; }
-        if (bit(used, i)) continue;
+        if (!(i % 32) && (used[i / 32] | kept[i / 32]) == ~0u && i + 31 <= blocks_total) { i += 31; continue; }
+        if (bit(used, i) || bit(kept, i)) continue;
         used[i / 32] |= 1u << (i % 32);
         blocks_free--;
         return hint = i;
@@ -62,7 +72,22 @@ static void leave_block(const struct block *b) {
     if (b->fresh) { used[b->at / 32] &= ~(1u << (b->at % 32)); blocks_free++; return; }
     gone[b->at / 32] |= 1u << (b->at % 32);
     gone_count++;
-    blocks_waiting++;
+    blocks_waiting += !bit(kept, b->at);
+}
+
+static uint32_t ones(uint32_t x) {
+    x -= x >> 1 & 0x55555555u;
+    x = (x & 0x33333333u) + (x >> 2 & 0x33333333u);
+    return ((x + (x >> 4)) & 0x0F0F0F0Fu) * 0x01010101u >> 24;
+}
+static void count_again(void) {
+    uint32_t taken = 0, waiting = 0;
+    for (uint32_t i = 0; i <= blocks_total / 32; i++) {
+        taken += ones(used[i] | kept[i]);
+        waiting += ones((gone[i] | leaving[i]) & ~kept[i]);
+    }
+    blocks_free = blocks_total - taken;
+    blocks_waiting = waiting;
 }
 
 /* ---- in RAM ---- */
@@ -201,7 +226,8 @@ bool body_write(struct body *body, uint32_t offset, const char *data, uint32_t s
     if (last >= body->count) body->count = last + 1;
     for (uint32_t i = first; i <= last && ok; i++) {
         uint32_t skip = i == first ? offset % BLOCK : 0, n = BLOCK - skip < size ? BLOCK - skip : size;
-        struct cached *c = get(body, i, n < BLOCK);
+        bool lost = n < BLOCK && !body->b[i].at && body->b[i].crc == BLOCK_LOST;      /* the rest of it isn't known */
+        struct cached *c = lost ? NULL : get(body, i, n < BLOCK);
         if (!(ok = c)) break;
         struct block *b = &body->b[i];
         if (!b->fresh) {
@@ -224,7 +250,8 @@ bool body_read(struct body *body, uint32_t offset, char *to, uint32_t size) {
     busy = true;
     while (size && ok) {
         uint32_t i = offset / BLOCK, skip = offset % BLOCK, n = BLOCK - skip < size ? BLOCK - skip : size;
-        if (i >= body->count || (!body->b[i].at && !body->b[i].in)) memset(to, 0, n);
+        if (i < body->count && !body->b[i].at && body->b[i].crc == BLOCK_LOST) ok = false;
+        else if (i >= body->count || (!body->b[i].at && !body->b[i].in)) memset(to, 0, n);
         else {
             struct cached *c = get(body, i, true);
             if ((ok = c)) memcpy(to, c->data + skip, n);
@@ -272,22 +299,72 @@ void blocks_batch(void) {
 void blocks_committed(void) {
     if (!leaving_count) return;
     for (uint32_t i = 0; i <= blocks_total / 32; i++) { used[i] &= ~leaving[i]; leaving[i] = 0; }
-    blocks_free += leaving_count;
-    blocks_waiting -= leaving_count;
     leaving_count = 0;
+    count_again();
 }
 
-/* At start: count places and checksums, as the disk has them. False if that can't be. */
-bool body_load(struct body *body, const uint32_t *pairs, uint32_t count) {
+/* At start: count places and checksums, as the disk has them. False if that can't be; with repair, such a block is only marked
+ * as lost, and so is one that doesn't hold what it should: *lost counts them. */
+bool body_load(struct body *body, const uint32_t *pairs, uint32_t count, uint32_t *lost) {
+    if (!make_places(body, count)) return false;
+    for (uint32_t i = 0; i < count; i++) {
+        uint32_t at = pairs[2 * i], crc = pairs[2 * i + 1];
+        bool good = at <= blocks_total && !(at && bit(used, at));
+        if (!good && !lost) return false;
+        if (good && at && lost) {
+            static uint8_t piece[4096];
+            uint32_t sum = 0;
+            for (uint32_t k = 0; k < BLOCK / sizeof piece && good; k++)
+                if ((good = disk_read(sector_of(at) + k * (sizeof piece / 512), piece, sizeof piece / 512))) sum = crc32(sum, piece, sizeof piece);
+            good = good && sum == crc;
+        }
+        body->count = i + 1;
+        body->b[i] = good ? (struct block){ .at = at, .crc = crc } : (struct block){ .crc = BLOCK_LOST };
+        if (!good) ++*lost;
+        if (!good || !at) continue;
+        used[at / 32] |= 1u << (at % 32);
+        if (!bit(kept, at)) blocks_free--;
+    }
+    return true;
+}
+
+/* ---- for snapshots.c ---- */
+/* Blocks for reading only, that a snapshot names. */
+bool body_view(struct body *body, const uint32_t *pairs, uint32_t count) {
     if (!make_places(body, count)) return false;
     for (uint32_t i = 0; i < count; i++) {
         uint32_t at = pairs[2 * i];
-        if (at > blocks_total || (at && bit(used, at))) return false;
-        body->count = i + 1;
-        body->b[i] = (struct block){ .at = at, .crc = pairs[2 * i + 1] };
-        if (!at) continue;
-        used[at / 32] |= 1u << (at % 32);
-        blocks_free--;
+        body->b[i] = at <= blocks_total ? (struct block){ .at = at, .crc = pairs[2 * i + 1] } : (struct block){ .crc = BLOCK_LOST };
     }
+    body->count = count;
     return true;
+}
+
+/* Forgets the body, but its blocks stay as they are: they belong to a snapshot. taken: until now they were in use as a file's. */
+void body_drop(struct body *body, bool taken) {
+    if (!body) return;
+    busy = true;
+    for (uint32_t i = 0; i < body->count; i++) {
+        uint32_t at = body->b[i].at;
+        if (body->b[i].in) drop_slot(body->b[i].in);
+        if (taken && at) used[at / 32] &= ~(1u << (at % 32));
+    }
+    busy = false;
+    blocks_ram -= body->cap * sizeof *body->b;
+    kfree(body->b);
+    kfree(body);
+    if (taken) count_again();
+}
+
+void blocks_keep(uint32_t at) { if (at && at <= blocks_total) anew[at / 32] |= 1u << (at % 32); }
+
+/* What was said with blocks_keep since the last time is what snapshots name; more: beside what they did before. */
+void blocks_kept(bool more) {
+    for (uint32_t i = 0; blocks_total && i <= blocks_total / 32; i++) { kept[i] = more ? kept[i] | anew[i] : anew[i]; anew[i] = 0; }
+    if (blocks_total) count_again();
+}
+uint32_t blocks_only_kept(void) {
+    uint32_t n = 0;
+    for (uint32_t i = 0; blocks_total && i <= blocks_total / 32; i++) n += ones(kept[i] & ~(used[i] & ~gone[i] & ~leaving[i]));
+    return n;
 }

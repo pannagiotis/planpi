@@ -3,6 +3,9 @@
 linkd, which talks to the other machines, can't start programs: it is limited, and only writes down what NAME asks for
 in /far/NAME/asked. This program looks whether /machines/NAME allows it ("may start"), and starts it in the space
 /home/spaces/from-NAME: that has limits, shows its windows on that machine, and /home/documents there is /home/shared/NAME here.
+It also makes programs of what linkd has put into /far/NAME/arriving: they were running on that machine, and go on here, in
+the space /home/spaces/moved-NAME, if "may move here" is in /machines/NAME. See lib/moving.py.
+
 Such a program can ask for another one
 (lib/starting.py), which is started in the same way. Nothing else of this machine can be seen. Without a connection the programs are stopped after 2 minutes, and at once
 when they aren't allowed any more."""
@@ -15,6 +18,7 @@ import time
 import planpi
 import ujson
 import machine_files as machines
+import moving
 import settings
 from machine_files import FAR, ROOT, log
 
@@ -31,7 +35,7 @@ class Machine:
         self.name = name
         self.asked = f"{FAR}/{name}/asked"
         self.requests = f"{FAR}/{name}/requests"    # its programs ask here
-        self.watches = planpi.Watch(self.asked), planpi.Watch(self.requests + "/asked")
+        self.watches = planpi.Watch(self.asked), planpi.Watch(self.requests + "/asked"), planpi.Watch(f"{FAR}/{name}/arrived")
         self.times = []                             # of the last starts
         self.pids = {}                              # pid: the program
         self.lost = None                            # since when there is no connection
@@ -64,6 +68,31 @@ class Machine:
                         pass                        # it is gone again
 
         self.inside(may)
+        self.arrivals(known)
+
+    def arrivals(self, known):
+        """Programs that go on here."""
+        far = f"{FAR}/{self.name}"
+        if not planpi.changes(far + "/arrived"):
+            return
+        for line in (planpi.take(far + "/arrived") or "").split("\n")[:5]:
+            m = re.match(r"([0-9a-f]{8}) go$", line)
+            if not m:
+                continue
+            file, wrong = f"{far}/arriving/{m.group(1)}", ""
+            try:
+                if not known or not known.moves:
+                    raise ValueError("programs may not be moved there")
+                pid = moving.make(file, self.name)
+                log(f"{self.name}: a program has moved here, and goes on as number {pid}")
+            except (OSError, ValueError, MemoryError) as e:
+                wrong = "there isn't enough memory" if isinstance(e, MemoryError) else str(e) or "it couldn't be made there"
+                log(f"{self.name}: a program couldn't move here: {wrong}")
+            for do in lambda: os.remove(file), lambda: planpi.append(far + "/settled", f"{m.group(1)} {wrong}\n"):
+                try:
+                    do()
+                except OSError:
+                    pass                            # the connection is gone again
 
     def inside(self, may):
         """What programs that run here for this machine want to start."""
@@ -129,12 +158,12 @@ def main():
             seen = planpi.changes(ROOT)
             files = {name: machines.load(name) for name in machines.names()}
             for name, m in files.items():
-                if m.starts and m.there and name not in among:
+                if (m.moves or m.starts and m.there) and name not in among:
                     among[name] = Machine(name)
         on = settings.load().get("machines") == "on"
         for name, m in list(among.items()):
             m.look(files.get(name) if on else None)
-            if not m.pids and not (name in files and files[name].starts and files[name].there):
+            if not m.pids and not (name in files and (files[name].moves or files[name].starts and files[name].there)):
                 del among[name]
         if not on or not among:
             return

@@ -6,24 +6,36 @@ from smoke import VM, check
 TOOL = os.path.join(os.path.dirname(__file__), "..", "tools", "disk.py")
 
 
-def old_image(path, size, files):
-    """A disk as versions until 0.47 made it: both halves take all of it, and names have 64 bytes. files: {path: data, or None for a folder}"""
-    half, ids, data = (size // 512 - 8) // 2, {"": 0}, b""
+def old_image(path, size, files, version=1):
+    """A disk as versions until 0.47 made it: both halves take all of it, and names have 64 bytes. 2: as 0.48 did, with large files
+    in blocks behind them. files: {path: data, or None for a folder}"""
+    half, ids, data, blocks = (size // 512 - 8) // 2 if version == 1 else 16 * 2048, {"": 0}, b"", []
     for name, content in files.items():
         ids[name] = len(ids)
         folder, _, last = name.rpartition("/")
+        if version == 2:
+            kind, name = 2 if content is None else 1, last.encode()
+            if content and len(content) > 65536:
+                kind, pieces = 4, [content[i:i + 32768].ljust(32768, b"\0") for i in range(0, len(content), 32768)]
+                content = struct.pack("<I", len(content)) + b"".join(struct.pack("<II", len(blocks) + i + 1, zlib.crc32(p)) for i, p in enumerate(pieces))
+                blocks += pieces
+            data += struct.pack("<6I", ids[folder + '/' + last], ids[folder], kind, len(content or b""), 1700000000, len(name)) + name + bytes(-len(name) % 4) + (content or b"")
+            data += bytes(-len(data) % 4)
+            continue
         data += struct.pack("<5I64s", ids[name], ids[folder], 2 if content is None else 1, len(content or b""), 1700000000, last.encode()) + (content or b"")
         data += bytes(-len(data) % 4)
     def signed(b): return b + struct.pack("<I", zlib.crc32(b))
     with open(path, "wb") as f:
         f.truncate(size)
-        f.write(b"planpi disk 1\n%d" % half)
+        f.write(b"planpi disk %d\n%d" % (version, half))
         f.seek(8 * 512)
-        f.write(signed(struct.pack("<3I", 0x464C4148, 5, half)))
+        f.write(signed(struct.pack("<3I", 0x464C4148 if version == 1 else 0x32464C48, 5, half)))
         f.seek(9 * 512)
         f.write(signed(struct.pack("<5I", 0x48435442, 5, 1, len(data), zlib.crc32(data))))
         f.seek(10 * 512)
         f.write(data)
+        f.seek((8 + 2 * half) * 512)
+        f.write(b"".join(blocks))
 
 
 def large_files(kernel, tmp):
@@ -32,8 +44,8 @@ def large_files(kernel, tmp):
     def tool(what): return subprocess.run([sys.executable, TOOL, image, what], capture_output=True, text=True)
     old = {"/home": None, "/home/one.txt": b"from before", "/home/large": bytes(range(256)) * 2000, "/home/folder": None, "/home/folder/" + "x" * 63: b"long"}
 
-    for grown in False, True:
-        old_image(image, 64 << 20, old)
+    for version, grown in (2, False), (1, False), (1, True):
+        old_image(image, 64 << 20, old, version)
         check("disk: the tool reads the old kind", "one.txt" in tool("list").stdout and "512000  /home/large" in tool("list").stdout, tool("list"))
         if grown:
             os.truncate(image, 256 << 20)
@@ -41,13 +53,13 @@ def large_files(kernel, tmp):
         try:
             vm.put("/home/look.py", "import os\nprint(open('/home/one.txt').read(), open('/home/large', 'rb').read() == bytes(range(256)) * 2000, open('/home/folder/' + 'x' * 63).read(), os.statvfs('/')[2] // 1024)\n")
             out = vm.run("python /home/look.py")
-            check(f"disk: an old one is read{', and has more room when it was made larger' if grown else ''}", "from before True long" in out and (int(out.split("long ")[1].split()[0]) > 100) == grown, out)
+            check(f"disk: an old one is read{', and has more room when it was made larger' if grown else ''}", "from before True long" in out and (version == 2 or (int(out.split("long ")[1].split()[0]) > 100) == grown), out)
             vm.run("write /home/new.txt new")
             vm.run("sync")
         finally:
             vm.close()                          # without a word
         with open(image, "rb") as f:
-            check("disk: and is of the new kind then", f.read(14) == b"planpi disk 2\n")
+            check("disk: and is of the new kind then", f.read(14) == b"planpi disk 3\n")
         vm = VM(kernel, "64M", disk=image)
         try:
             out = vm.run("python /home/look.py") + vm.run("cat /home/new.txt")
@@ -102,7 +114,7 @@ print(open('/home/' + 'ω' * 127).read(), open('/home/deeper' + '/d' * 480 + '/f
         check("disk: names of 254 bytes, not of 256", "REFUSED" in out and "too long?" not in out, out)
         check("disk: folders 480 deep", "DEEP at the end" in out, out)
         out = vm.run("df")
-        check("disk: df knows, and that what was skipped takes no room", re.search(r"7\d\.\d MB used", out), out)
+        check("disk: df knows, and that what was skipped takes no room", re.search(r"[78]\d\.\d MB used", out), out)
         vm.put("/home/going.py", "b = b'z' * 1000000\nf = open('/home/going', 'wb')\nwhile True: f.write(b)\n")
         vm.send("python /home/going.py")
         time.sleep(3)
@@ -237,7 +249,7 @@ def use(kernel, tmp):
     with Boot() as vm:
         out = vm.run("cat /home/b.txt") + vm.run("ls /home")
         with open(image, "rb") as f:
-            check("disk: one with another name in its label gets the new one", f.read(512) == label and label.startswith(b"planpi disk 2\n"), label[:30])
+            check("disk: one with another name in its label gets the new one", f.read(512) == label and label.startswith(b"planpi disk 3\n"), label[:30])
         check("disk: files are there after a restart", "first" in out and "a.txt" not in out and re.search(r" 0  empty", out), out)
         vm.put("/look.py", "import os\nprint(open('/home/big', 'rb').read() == bytes(range(256)) * 8000, open('/home/deep/er/é ü.txt').read() == 'ünï')")
         out = vm.run("python /look.py")

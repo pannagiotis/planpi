@@ -278,6 +278,30 @@ bool user_range(struct user_space *s, uint32_t at, size_t size, bool write) {
     return true;
 }
 
+uint32_t user_space_lowest(struct user_space *s) {
+    uint32_t at = USER_STACK - PAGE_SIZE, *e;
+    while (at > USER_STACK - USER_STACK_SIZE && (e = entry_of(s, at - PAGE_SIZE)) && *e & PRESENT) at -= PAGE_SIZE;
+    return at;
+}
+
+/* Another program's memory; it stands still. Its own pages only: not the code, and not the screen. data has been checked. */
+bool user_space_copy(struct user_space *s, uint32_t at, char *data, size_t size, bool write) {
+    if (at < USER_DATA || at >= USER_STACK || size > USER_STACK - at) return false;
+    while (size) {
+        uint32_t *e = entry_of(s, at), n = PAGE_SIZE - at % PAGE_SIZE;
+        if (!e || !(*e & PRESENT) || *e & BORROWED) return false;
+        char *page = (char *)(*e & ~0xFFFu) + at % PAGE_SIZE;   /* RAM is identity mapped */
+        if (n > size) n = size;
+        user_open();
+        if (write) memcpy(page, data, n); else memcpy(data, page, n);
+        user_shut();
+        at += n;
+        data += n;
+        size -= n;
+    }
+    return true;
+}
+
 /* With SMAP, the CPU stops the kernel itself from using a program's memory by mistake. */
 void user_open(void) { if (smap) asm volatile("stac" ::: "memory", "cc"); }
 void user_shut(void) { if (smap) asm volatile("clac" ::: "memory", "cc"); }

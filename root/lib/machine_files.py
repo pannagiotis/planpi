@@ -6,6 +6,7 @@
     /far/NAME/state     how the connection is
     /far/NAME/stats     what that machine is doing, as its /proc/stats says; whoever writes something into /far/NAME/look
                         gets it once more. It must be allowed there ("stats: yes")
+    /far/NAME/moves     there while programs can be moved to that machine, if it allows that; moving.py says how
     /far/log            who came, and who was refused
     /home/spaces/on-NAME     a space whose /windows is that folder: a program started in it shows its windows there
 
@@ -39,18 +40,20 @@ KEY_LENGTH = 20                                     # 100 bits: nobody can try t
 
 class Machine:
     """here: its programs may have windows on this one. there: this machine connects to it, for windows there.
-    starts: the programs that it may start on this one, such as /apps/editor.py. stats: it may see what this one is doing."""
+    starts: the programs that it may start on this one, such as /apps/editor.py. stats: it may see what this one is doing.
+    moves: programs that run there can move to this one, and go on here (moving.py)."""
 
-    def __init__(self, name, address="", port=PORT, key="", here=False, there=False, starts=(), stats=False):
+    def __init__(self, name, address="", port=PORT, key="", here=False, there=False, starts=(), stats=False, moves=False):
         self.name, self.address, self.port, self.key, self.here, self.there = name, address, port, key, here, there
-        self.starts, self.stats = list(starts), stats
+        self.starts, self.stats, self.moves = list(starts), stats, moves
 
     def __eq__(self, other):
         return isinstance(other, Machine) and self.__dict__ == other.__dict__
 
     def same_connection(self, other):
         """Whether nothing differs but what it may start and see."""
-        return dict(self.__dict__, starts=None, stats=None) == dict(other.__dict__, starts=None, stats=None)
+        own = {"starts": None, "stats": None, "moves": None}
+        return dict(self.__dict__, **own) == dict(other.__dict__, **own)
 
     def secret(self):
         """(a name for the key, which doesn't give it away; the key for the encryption)"""
@@ -102,7 +105,7 @@ def load(name):
     port = values.get("port", "")
     m = Machine(name, values.get("address", ""), int(port) if port.isdigit() and 0 < int(port) < 65536 else PORT, values.get("key", ""),
                 values.get("windows here") == "yes", values.get("windows there") == "yes",
-                [p for p in map(str.strip, values.get("may start", "").split(",")) if startable(p)], values.get("stats") == "yes")
+                [p for p in map(str.strip, values.get("may start", "").split(",")) if startable(p)], values.get("stats") == "yes", values.get("may move here") == "yes")
     try:
         clean_key(m.key)
     except ValueError:
@@ -133,13 +136,13 @@ def save(m):
         raise ValueError("another machine has this key already: each needs its own")
     admin.write(f"{ROOT}/{m.name}", f"address: {m.address}\nport: {m.port}\nkey: {m.key}\n"
                   f"windows here: {'yes' if m.here else 'no'}\nwindows there: {'yes' if m.there else 'no'}\n"
-                  + (f"may start: {', '.join(m.starts)}\n" if m.starts else "") + ("stats: yes\n" if m.stats else ""))
+                  + (f"may start: {', '.join(m.starts)}\n" if m.starts else "") + ("stats: yes\n" if m.stats else "") + ("may move here: yes\n" if m.moves else ""))
     if m.there:
         make_space(m.name)
     if m.starts:
         guest_space(m.name)
-        if running():
-            start_starter()
+    if (m.starts or m.moves) and running():
+        start_starter()
 
 
 def _same_key(a, b):
@@ -310,7 +313,7 @@ def start():
     settings.change("machines", "on")
     if not running():
         planpi.spawn(SERVER)
-    if any(load(name).starts for name in names()):
+    if any(m.starts or m.moves for m in map(load, names())):
         start_starter()
 
 

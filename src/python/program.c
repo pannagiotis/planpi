@@ -147,6 +147,8 @@ static void check_interrupt(void) {
 /* ---- hardware interface that MicroPython asks for ---- */
 static uint64_t boot_ns;
 
+void program_arrived(void) { if (boot_ns) boot_ns = clock_epoch() * 1000000000ull - uptime_us() * 1000; }     /* another machine, another clock */
+
 uint64_t mp_hal_time_ns(void) {
     if (!boot_ns) boot_ns = clock_epoch() * 1000000000ull - uptime_us() * 1000;
     return boot_ns + uptime_us() * 1000;

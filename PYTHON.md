@@ -83,6 +83,7 @@ Windows, and functions for files that change, are in [WINDOWS.md](WINDOWS.md).
 | `move(x, y)`, `clear()` | move the cursor, clear the screen; `WIDTH`, `HEIGHT` give its size |
 | `color(text, background)` | colors for what is printed next; without arguments, the normal ones |
 | `sync()` | waits until all files are on the disk; `False` if they can't be saved. `os.sync()` does it too |
+| `snapshot()` | [keeps how all files are now](README.md#snapshots), and returns the folder where that is |
 | `run(path, *args)` | runs a program and returns its exit status |
 | `spawn(path, *args)` | starts a program in the background and returns its number |
 | `spawn(path, *args, admin=True)`, `run(..., admin=True)` | with [all rights](README.md#home-and-the-administrator): the user is asked for the password; `PermissionError` if not given. `admin=False`: without them, from a program that has them |

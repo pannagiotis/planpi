@@ -60,6 +60,7 @@ struct file {
     char *path;                                 /* NULL when closed */
     uint32_t pos;
     bool readable, writable, append;
+    bool anew;                                  /* the disk keeps the old contents until it is closed */
     uint16_t buf_pos, buf_len;                  /* read ahead; pos is after the buffer */
     char buf[512];
 };
@@ -127,7 +128,11 @@ static mp_uint_t file_write(mp_obj_t self, const void *buf, mp_uint_t size, int 
 
 static mp_uint_t file_ioctl(mp_obj_t self, mp_uint_t request, uintptr_t arg, int *errcode) {
     struct file *f = MP_OBJ_TO_PTR(self);
-    if (request == MP_STREAM_CLOSE) { f->path = NULL; return 0; }
+    if (request == MP_STREAM_CLOSE) {
+        if (f->path && f->anew) fs_finish(f->path);
+        f->path = NULL;
+        return 0;
+    }
     check_open(f);
     switch (request) {
     case MP_STREAM_FLUSH: return 0;
@@ -178,6 +183,7 @@ static mp_obj_t open_file(const char *path, mp_obj_t path_in, const char *mode) 
     f->readable = r || plus;
     f->writable = !r || plus;
     f->append = a;
+    f->anew = w && size > 0;
     if (!r) {
         /* A new file must still be new. */
         int made = size == FS_NONE && (x || program->limits) ? fs_create(path) : fs_write(path, "", 0, a) ? 1 : -1;

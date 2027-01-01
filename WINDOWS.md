@@ -300,6 +300,31 @@ write in `/home/faces/mail` and `/home/faces/state` and read nothing of yours. F
 
 `/apps/catclock.py`: a cat that shows the time. Its eyes and its tail go from side to side.
 
+## xclock
+
+`/apps/xclock.py`: the clock of the X Window System, with hands, in a window of any size. The right button changes to the date and time as
+text, and adds a hand for the seconds; it stays like that the next time (`/home/settings/xclock`). As with the original, `xclock.py -digital`
+and `xclock.py -update 1` do that, too; `-analog` brings the hands back.
+
+## Games
+
+The menu has a line Games, and so has Programs in rio. It is the folder `/apps/Games`: a program that you put there is in it, too.
+
+**Four in a row**, for two at this machine or against the computer (easy, normal, hard; you are red). Four discs in a line win: across, down or
+diagonal. Click on a column or press 1 to 7; or choose with the arrows, and Enter, Space or Down lets go. U takes a move back, N begins a new game, in
+which the other one starts. The game is the file `/home/games/four/moves`, a column for each move; it goes on from there the next time.
+
+**Blocks** fall, and a full row goes away; several at once give more points, and every 10 rows it gets faster.
+
+| | |
+|---|---|
+| Left, Right, Down | move; Down gives a point for each row |
+| Up or X, Z | turn, turn the other way |
+| Space | drop: two points for each row |
+| P, N | pause (also when the window is minimized), new game; also with the right mouse button |
+
+The window can have any size. The ten best results are in `/home/games/blocks/scores`: points, rows, level, day.
+
 ## stats
 
 `/apps/stats.py`: graphs of what the machine is doing, after the program of Plan 9. Each second they move one pixel to the
@@ -583,10 +608,23 @@ matter, use the browser of your own computer: this one has not been checked by o
 | Shift or Ctrl with click, Shift + arrows, Ctrl-A | several items |
 | Ctrl-C, Ctrl-X, Ctrl-V | copy, cut, paste, also between two Files windows |
 | Ctrl-R, Delete, Ctrl-N | rename, delete, new folder |
+| Days back, or Ctrl-B | asks for a number, and shows this folder as it was so many days ago; 0 goes back to now |
 | a letter | the next name that begins with it |
 | right button | a menu, also to run programs, as [administrator](README.md#home-and-the-administrator) too, and show files whose name starts with a dot |
 
-A click on Name, Size or Changed sorts. Deleted files are gone: there is no trash.
+A click on Name, Size or Changed sorts. There is no trash, but [snapshots](README.md#snapshots) keep how the files were on each day: "Earlier versions" in the menu of a
+file shows those that are different, and brings one back.
+
+**Days back** goes to the last snapshot of that day, or of the last day before it that has one. The title says of when it is. Folders can be opened there and files copied,
+but not changed. "Bring back" in the menu puts what is selected back where it was, or the whole folder if nothing is. A deleted file is found in the same way.
+
+## Snapshots
+
+The list has all [snapshots](README.md#snapshots), the newest first. A double click shows the files as they were then, in Files, where nothing can be
+changed; they can be copied from there. "Make one now" makes one more, and "Each day" says whether one is made by itself.
+
+"Earlier versions" in the menu of Files shows the same window for one file or folder: only the versions that differ, with
+"Bring it back". That makes a snapshot of now first, so nothing is lost.
 
 ## Opening and saving
 

@@ -23,7 +23,7 @@ static void yield(void) { asm volatile("int %0" :: "i"(VEC_YIELD) : "memory"); }
 static void timer_irq(void) {
     ticks++;
     current->cpu_ticks++;
-    for (int i = 1; i < MAX_TASKS; i++) if ((tasks[i].state == READY || tasks[i].state == RUNNING) && !tasks[i].stopped) load++;
+    for (int i = 1; i < MAX_TASKS; i++) if ((tasks[i].state == READY || tasks[i].state == RUNNING) && !tasks[i].stopped && !tasks[i].frozen) load++;
 }
 
 uint32_t uptime_ticks(void) { return ticks; }
@@ -51,13 +51,21 @@ int task_pid(void) { return current->pid; }
 
 /* Marks a task finished. Interrupts must be disabled. */
 static void finish(struct task *t, int status) {
+    int pid = t->pid;
     finished[t->pid % 64].pid = t->pid;
     finished[t->pid % 64].status = status;
     t->state = DEAD;                            /* memory is freed later by task_reap */
     if (foreground == t->pid) foreground = 0;
     if (screen_owner == t->pid) screen_close();
-    if (t->program) { net_program_ended(t->pid); program_ended(t->program); }
+    if (t->program) { net_program_ended(t->pid); program_ended(t->program); fs_finish_all(t->pid); }
     task_wake(tasks);
+    for (int i = 1; i < MAX_TASKS; i++) {       /* those that it was holding */
+        struct task *h = &tasks[i];
+        if (h->holder != pid || h->state == UNUSED || h->state == DEAD) continue;
+        h->holder = 0;
+        h->freezing = h->frozen = false;
+        if (h->made) finish(h, STATUS_KILLED);  /* the rest of it will never come */
+    }
 }
 
 /* Runs with interrupts disabled, on the outgoing task's stack. */
@@ -73,7 +81,7 @@ struct frame *task_schedule(struct frame *f) {
     for (int i = MAX_TASKS; i >= 1; i--) {      /* the nearest ready slot wins */
         struct task *t = &tasks[(cur + i) % MAX_TASKS];
         if ((t->state == SLEEPING || (t->state == BLOCKED && t->timed)) && (int32_t)(ticks - t->wake_tick) >= 0) t->state = READY;
-        if (t->state == READY && !t->stopped && t != &tasks[0]) next = t;
+        if (t->state == READY && !t->stopped && !t->frozen && t != &tasks[0]) next = t;
     }
     if (next != current) {
         uint64_t now = cycles();
@@ -184,6 +192,78 @@ bool task_hold(int pid, bool stop) {
     }
     irq_restore(f);
     return ok;
+}
+
+/* ---- standing still for moving.c ---- */
+static struct task *with_program(int pid) {
+    for (int i = 1; i < MAX_TASKS; i++)
+        if (tasks[i].state != UNUSED && tasks[i].state != DEAD && tasks[i].pid == pid && tasks[i].program) return &tasks[i];
+    return NULL;
+}
+
+/* It stops on its way back from the kernel (user_resume). If it only waits for news or for time to pass, that is at once:
+ * it finds that there are none, and would wait again. Other waits must end by themselves: so it doesn't always work. */
+bool task_freeze(int pid) {
+    uint32_t f = irq_save(), end = ticks + 3 * TIMER_HZ;
+    struct task *t = with_program(pid);
+    bool ok = false;
+    if (t && t != current && !t->holder && !t->stopped) {
+        t->holder = current->pid;
+        t->freezing = true;
+        while ((t = with_program(pid)) && !(ok = t->frozen) && (int32_t)(end - ticks) > 0 && !current->interrupted) {
+            if ((t->state == BLOCKED && t->channel == &activity) || (t->state == SLEEPING && t->resting)) t->state = READY;
+            task_sleep(10);
+        }
+        if (t && !ok) { t->freezing = false; t->holder = 0; }
+    }
+    irq_restore(f);
+    return ok;
+}
+
+void task_thaw(int pid) {
+    uint32_t f = irq_save();
+    struct task *t = with_program(pid);
+    if (t && t->holder == current->pid) { t->holder = 0; t->freezing = t->frozen = t->made = false; }
+    irq_restore(f);
+}
+
+void task_make(int pid) {
+    uint32_t f = irq_save();
+    struct task *t = with_program(pid);
+    t->holder = current->pid;
+    t->frozen = t->made = true;
+    irq_restore(f);
+}
+
+bool task_freezing(void) { return current->freezing; }
+
+/* For user_resume, with interrupts off: whether the current task must stand still now. */
+bool task_freezes(void) {
+    if (current->freezing) current->frozen = true;
+    return current->frozen;
+}
+
+const struct user_frame *task_frozen(int pid, const uint8_t **state) {
+    struct task *t = with_program(pid);
+    if (!t || !t->frozen || t->made || t->holder != current->pid) return NULL;
+    *state = fpu[t - tasks];
+    return (const struct user_frame *)t->frame;
+}
+
+/* Whether the current task has made it, and it hasn't begun yet. */
+bool task_made(int pid) {
+    struct task *t = with_program(pid);
+    return t && t->made && t->holder == current->pid;
+}
+
+void task_rest(uint32_t ms) {
+    uint32_t f = irq_save();
+    if (!current->freezing) {
+        current->resting = true;
+        task_sleep(ms);
+        current->resting = false;
+    }
+    irq_restore(f);
 }
 
 void task_interrupt(int pid) {

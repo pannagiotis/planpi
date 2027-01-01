@@ -17,19 +17,24 @@ extern struct program *program;
 void program_main(void *program);
 void mp_sched_keyboard_interrupt(void);
 extern char code_size[], data_size[], memory_size[];
-void user_start(void), on_interrupt(void);
+void user_start(void), on_interrupt(void), on_arrival(void);
 
 __attribute__((section(".header"), used)) static const struct user_header header = {
-    USER_MAGIC, (uint32_t)user_start, (uint32_t)on_interrupt, (uint32_t)code_size,
+    USER_MAGIC, (uint32_t)user_start, (uint32_t)on_interrupt, (uint32_t)on_arrival, (uint32_t)code_size,
     (uint32_t)data_size, (uint32_t)memory_size  /* numbers that the linker knows */
 };
 
 /* The kernel lets this seem to be called anywhere in the program: nothing may change by it. */
-asm(".text\n.global on_interrupt\non_interrupt:\n"
-    "    pushf\n    pusha\n    mov %esp, %ebp\n    sub $528, %esp\n    and $-16, %esp\n    fxsave (%esp)\n    cld\n"
-    "    call interrupted\n"
-    "    fxrstor (%esp)\n    mov %ebp, %esp\n    popa\n    popf\n    ret\n");
+#define CALLED_ANYWHERE(name, function) asm(".text\n.global " name "\n" name ":\n" \
+    "    pushf\n    pusha\n    mov %esp, %ebp\n    sub $528, %esp\n    and $-16, %esp\n    fxsave (%esp)\n    cld\n" \
+    "    call " function "\n" \
+    "    fxrstor (%esp)\n    mov %ebp, %esp\n    popa\n    popf\n    ret\n")
+CALLED_ANYWHERE("on_interrupt", "interrupted");
+CALLED_ANYWHERE("on_arrival", "arrived");
 __attribute__((used)) void interrupted(void) { if (program && program->ready) mp_sched_keyboard_interrupt(); }
+
+static int own_pid;
+void program_arrived(void);
 
 #define SOMETHING(type) ((type *)1)             /* the kernel has the real one */
 void user_start(void) {
@@ -45,6 +50,17 @@ void user_start(void) {
     p.heap_most = call(CALL_ABOUT, ABOUT_MEMORY) - (4u << 20);     /* the rest is for what else needs some */
     if (call(CALL_ABOUT, ABOUT_LIMITED)) p.limits = SOMETHING(struct limits);
     program_main(&p);
+}
+
+/* It was written down in the middle of something, on this machine or another, and goes on here: what it has noted
+ * about the place where it was is no longer right. */
+__attribute__((used)) void arrived(void) {
+    own_pid = 0;
+    if (!program) return;
+    program->in = program->out = program->err = NULL;
+    program->admin = false;
+    program->limits = SOMETHING(struct limits);
+    program_arrived();
 }
 
 /* ---- memory, tasks, time ---- */
@@ -69,8 +85,7 @@ bool task_info(int slot, struct task *t) {
     return true;
 }
 int task_pid(void) {
-    static int pid;
-    return pid ? pid : (pid = call(CALL_ABOUT, ABOUT_PID, 0, 0));
+    return own_pid ? own_pid : (own_pid = call(CALL_ABOUT, ABOUT_PID, 0, 0));
 }
 
 /* ---- starting others ---- */
@@ -95,6 +110,8 @@ void random_bytes(void *to, size_t size) { call(CALL_RANDOM, to, size); }
 uint32_t random_u32(void) { uint32_t v; random_bytes(&v, sizeof v); return v; }
 bool random_ready(void) { return call(CALL_RANDOM_READY); }
 bool store_sync(void) { return call(CALL_SYNC); }
+int moving(int what, uint32_t a, uint32_t b, uint32_t c, uint32_t d) { return call(CALL_MOVING, what, a, b, c, d); }
+int store_snapshot(char name[16]) { return call(CALL_SNAPSHOT, name); }
 
 /* ---- the console ---- */
 volatile bool console_positioned;               /* as console_place() has found it */
@@ -154,6 +171,7 @@ char *fs_list(const char *path) {
 }
 bool fs_resize(const char *path, size_t size) { return call(CALL_RESIZE, path, size); }
 bool fs_write(const char *path, const char *data, size_t size, bool append) { return call(CALL_WRITE, path, data, size, append); }
+void fs_finish(const char *path) { call(CALL_FINISH, path); }
 bool fs_write_at(const char *path, size_t offset, const char *data, size_t size) { return call(CALL_WRITE_AT, path, offset, data, size); }
 int fs_replace(const char *path, const char *old, size_t old_size, const char *data, size_t size) {
     uint32_t with[2] = { (uint32_t)data, size };

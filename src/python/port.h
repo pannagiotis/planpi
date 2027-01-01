@@ -40,6 +40,7 @@ MP_NORETURN void planpi_forbidden(void);     /* raises PermissionError */
 void planpi_check(const char *path, int what);
 void planpi_check_new(const char *path);     /* to write it, whether it exists or not */
 void planpi_only_unlimited(void);
+int moving(int what, uint32_t a, uint32_t b, uint32_t c, uint32_t d);
 
 /* ---- network ---- */
 struct socket { mp_obj_base_t base; int handle, kind, timeout; };   /* ticks; -1: wait forever, 0: never */

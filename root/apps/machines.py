@@ -4,6 +4,7 @@ import os
 import notice
 import planpi
 import machine_files as machines
+import moving
 from window import Window, dialog
 
 w = Window("Machines", width=620, height=462, resizable="no", x=180, y=70)
@@ -16,6 +17,7 @@ w.add("button", "change", "Change", x=154, y=214, width=80, height=28)
 w.add("button", "remove", "Remove", x=242, y=214, width=80, height=28)
 w.add("button", "run", "Run a program there", x=-196, y=214, width=180, height=28)
 w.add("button", "start", "Run a program from there", x=-216, y=248, width=200, height=28)
+w.add("button", "move", "Move a running program there", x=16, y=248, width=240, height=28)
 w.add("text", "t2", "What happened", x=16, y=290, color="blue")
 w.add("list", "log", x=16, y=312, width=-16, height=74)
 w.add("text", "note", "", x=16, y=396, width=-16, height=32, color="grey")
@@ -66,8 +68,8 @@ def chosen():
 def edit(name=None):
     """Asks for a machine: a new one, or changes to this one."""
     m = machines.load(name) if name else machines.Machine("", "10.0.2.2")
-    here, there, starts, stats = m.here, m.there, m.starts, m.stats
-    p = Window(name or "A machine", width=500, height=426, resizable="no", place="center")
+    here, there, starts, stats, moves = m.here, m.there, m.starts, m.stats, m.moves
+    p = Window(name or "A machine", width=500, height=446, resizable="no", place="center")
     p.add("text", "t1", "Name", x=16, y=14, color="blue")
     if name:
         p.add("text", "name", name, x=16, y=39)
@@ -86,8 +88,9 @@ def edit(name=None):
     p.add("button", "there", "", x=16, y=244, width=468, height=30)
     p.add("button", "starts", "", x=16, y=282, width=468, height=30)
     p.add("button", "stats", "", x=16, y=320, width=468, height=30)
-    p.add("button", "ok", "Save", x=-200, y=384, width=88, height=28)
-    p.add("button", "cancel", "Cancel", x=-104, y=384, width=88, height=28)
+    p.add("button", "moves", "", x=16, y=358, width=468, height=30)
+    p.add("button", "ok", "Save", x=-200, y=404, width=88, height=28)
+    p.add("button", "cancel", "Cancel", x=-104, y=404, width=88, height=28)
     p.set(focus="address" if name else "name")
 
     def labels():
@@ -96,6 +99,7 @@ def edit(name=None):
         short = ", ".join(title(s) for s in starts)
         p["starts"].text = "Programs it may start on this machine: " + ("none" if not starts else short if len(short) < 20 else f"{len(starts)} programs")
         p["stats"].text = "It may see what this machine is doing (stats): " + ("yes" if stats else "no")
+        p["moves"].text = "Programs that run there may move to this machine: " + ("yes" if moves else "no")
     labels()
     try:
         for event in p.events():
@@ -111,6 +115,9 @@ def edit(name=None):
             elif event.kind == "click" and event.name == "stats":
                 stats = not stats
                 labels()
+            elif event.kind == "click" and event.name == "moves":
+                moves = not moves
+                labels()
             elif event.kind == "click" and event.name == "starts":
                 starts = choose(name or p["name"].text.strip() or "it", starts)
                 there = there or bool(starts)       # their windows are there
@@ -125,7 +132,7 @@ def edit(name=None):
                     port = p["port"].text.strip()
                     if not port.isdigit():
                         raise ValueError("a port is a number, such as 5640")
-                    machines.save(machines.Machine(new, p["address"].text.strip(), int(port), p["key"].text.strip(), here, there, starts, stats))
+                    machines.save(machines.Machine(new, p["address"].text.strip(), int(port), p["key"].text.strip(), here, there, starts, stats, moves))
                 except ValueError as e:
                     dialog("Machines", wrapped(str(e)))
                     continue
@@ -207,6 +214,49 @@ def start(name):
             note(wrapped(str(e)).replace("\n", " "), "red")
 
 
+def move(name):
+    """A program that runs here goes on there."""
+    wrong = moving.why_not(name)
+    if wrong:
+        return note(wrapped(wrong).replace("\n", " "), "red")
+    among = [p for p in moving.programs() if "Machines" not in p[2]]
+    if not among:
+        return note("No program is running that could be moved.")
+    p = Window(f"Move to {name}", width=440, height=372, resizable="no", place="center")
+    p.add("text", "t1", f"Goes on on {name}, as it is now", x=16, y=14, color="blue")
+    p.add("list", "programs", "\n".join(", ".join(titles) for _, _, titles in among), x=16, y=36, width=-16, height=170, selected=0)
+    p.add("button", "files", "", x=16, y=216, width=408, height=30)
+    p.add("text", "t2", f"There it can use only its windows and the copies of its files, in {machines.SHARED}/. Connections to the network stay behind.", x=16, y=256, width=-16, height=48, color="grey")
+    p.add("button", "move", "Move", x=-296, y=328, width=88, height=28)
+    p.add("button", "copy", "Copy", x=-200, y=328, width=88, height=28)
+    p.add("button", "cancel", "Cancel", x=-104, y=328, width=88, height=28)
+    p.set(focus="programs")
+    files, chosen = True, None
+    try:
+        p["files"].text = "Copies of the files in /home that it has used: yes"
+        for event in p.events():
+            if event.kind == "key" and event.values[0] == 27 or event.kind == "click" and event.name == "cancel":
+                return
+            if event.kind == "click" and event.name == "files":
+                files = not files
+                p["files"].text = "Copies of the files in /home that it has used: " + ("yes" if files else "no")
+            elif event.kind == "open" or event.kind == "click" and event.name in ("move", "copy"):
+                at = p["programs"].get("selected", "")
+                if at.isdigit() and int(at) < len(among):
+                    chosen = among[int(at)][0], event.kind == "click" and event.name == "copy", ", ".join(among[int(at)][2])
+                    break
+    finally:
+        p.close()
+    if chosen:
+        pid, copy, titles = chosen
+        note(f"{titles} is sent to {name}...")
+        try:
+            left = moving.send(name, pid, copy, files)
+            note(f"{titles} goes on on {name}" + (", and here." if copy else ".") + (" Too large to come along: " + ", ".join(left) if left else ""))
+        except ValueError as e:
+            note(wrapped(str(e)).replace("\n", " "), "red")
+
+
 def wrapped(text):
     """A sentence in lines that fit into a dialog."""
     text = text[:1].upper() + text[1:] + "."
@@ -242,12 +292,14 @@ for event in w.events(every=2):
             edit()
         elif kind == "open" and name == "machines" and event.values[0] < len(names):
             edit(names[event.values[0]])
-        elif kind == "click" and name in ("change", "remove", "run", "start"):
+        elif kind == "click" and name in ("change", "remove", "run", "start", "move"):
             machine = chosen()
             if machine and name == "change":
                 edit(machine)
             elif machine and name == "run":
                 run(machine)
+            elif machine and name == "move":
+                move(machine)
             elif machine and name == "start":
                 start(machine)
             elif machine and dialog("Machines", f"Remove {machine}? Then it can't connect any more.", ("Remove", "Cancel")) == "Remove":

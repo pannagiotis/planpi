@@ -34,7 +34,7 @@ struct stream *stream_from_file(const char *path) {
 struct stream *stream_to_file(const char *path, bool append) {
     struct stream *s = kmalloc(sizeof *s);
     char *copy = kmalloc(PATH_CAP);
-    if (!s || !copy || !fs_write(path, "", 0, append)) { kfree(s); kfree(copy); return NULL; }
+    if (!s || !copy || !(append ? fs_write(path, "", 0, true) : fs_empty(path, 0))) { kfree(s); kfree(copy); return NULL; }
     strlcpy(copy, path, PATH_CAP);
     *s = (struct stream){ .writers = 1, .path = copy };
     return s;

@@ -909,10 +909,11 @@ class Menu:
     def __init__(self, items, x, y, least):
         self.items, self.x, self.y, self.least, self.at = items, x, y, least, -1
         self.ready = False                      # opened with an item under the pointer
+        self.row = max(16, min(24, (HEIGHT - BAR - 8) // max(len(items), 1)))       # closer together on a small screen
 
     def area(self):
         w = max(self.least, max(len(label) for label, _ in self.items) * 8 + 24 + 16 * any(isinstance(action, list) for _, action in self.items))
-        h = len(self.items) * 24 + 8
+        h = len(self.items) * self.row + 8
         x, y = max(min(self.x, WIDTH - w), 0), max(min(self.y, HEIGHT - h), BAR)
         return x, y, x + w, y + h
 
@@ -1492,9 +1493,10 @@ class Desktop:
             screen.fill(x0, y0, x1 - x0, y1 - y0, 0x2A3340)
             frame(x0, y0, x1 - x0, y1 - y0, 0x59616C)
             for i, (label, action) in enumerate(menu.items):
-                y = y0 + 4 + i * 24
+                y = y0 + 4 + i * menu.row
                 if i == menu.at:
-                    screen.fill(x0 + 1, y, x1 - x0 - 2, 24, ACCENT)
+                    screen.fill(x0 + 1, y, x1 - x0 - 2, menu.row, ACCENT)
+                y += (menu.row - 24) // 2
                 screen.text(x0 + 12, y + 4, label, 0xFFFFFF)
                 if isinstance(action, list):        # a menu of its own
                     for n in range(5):
@@ -1539,7 +1541,7 @@ class Desktop:
         x0, y0, x1, _ = menu.area()
         self.damage(*menu.area())
         if at >= 0 and isinstance(menu.items[at][1], list):
-            new = Menu(menu.items[at][1], x1 - 1, y0 + at * 24, 100)
+            new = Menu(menu.items[at][1], x1 - 1, y0 + at * menu.row, 100)
             if new.area()[0] < x1 - 1:              # no room at the right
                 new.x = max(x0 - (new.area()[2] - new.area()[0]) + 1, 0)
             new.at = 0 if enter else -1
@@ -1551,7 +1553,7 @@ class Desktop:
         for menu in reversed(self.menus):
             x0, y0, x1, y1 = menu.area()
             if x0 <= x < x1 and y0 <= y < y1:
-                return menu, (y - y0 - 4) // 24 if y0 + 4 <= y < y1 - 4 else -1
+                return menu, (y - y0 - 4) // menu.row if y0 + 4 <= y < y1 - 4 else -1
         return None
 
     def let_go(self, x, y):
@@ -2333,7 +2335,7 @@ class Desktop:
                 x0, y0, x1, _ = menu.area()
                 at = next(i for i, (label, _) in enumerate(menu.items) if label == self.last)
                 self.damage(*menu.area())
-                menu.x, menu.y, menu.ready = x - (x1 - x0) // 2, y - 16 - at * 24, True
+                menu.x, menu.y, menu.ready = x - (x1 - x0) // 2, y - 4 - menu.row // 2 - at * menu.row, True
                 self.damage(*menu.area())
                 self.move(x, y)
             elif right:

@@ -11,6 +11,10 @@ machine start NAME                   which programs of that machine can be start
 machine start NAME PROGRAM           starts one there, that has its windows here
 machine allow NAME [PROGRAM...]      which programs that machine may start on this one, such as: allow bob editor paint;
                                      without programs: none. They see only /home/shared/NAME, as /home/documents
+machine move NAME PROGRAM             a program that runs here goes on there, as it is now, and ends here. PROGRAM is its
+                                     name, its number or the title of its window, such as: machine move bob blocks
+machine copy NAME PROGRAM             the same, but it also goes on here. "-n" at the end of both: without copies of its files
+machine moves NAME yes                whether programs of that machine may move to this one; or: no
 machine stats NAME yes                whether that machine may see what this one is doing, in its window stats; or: no
 
 ADDRESS is one such as 192.168.1.20, or 192.168.1.20:5641 if it isn't port 5640. 10.0.2.2 is the computer that runs
@@ -21,6 +25,7 @@ import time
 
 import planpi
 import machine_files as machines
+import moving
 
 
 def show():
@@ -30,7 +35,7 @@ def show():
         print(f"{name:16} {m.address}" + (f", port {m.port}" if m.port != machines.PORT else "")
               + ("; its programs may have windows here" if m.here else "")
               + (f"; windows there: {machines.state(name)}" if m.there else "") + ("" if m.here or m.there else "; nothing is allowed")
-              + ("; may start: " + ", ".join(p.rpartition("/")[2][:-3] for p in m.starts) if m.starts else "") + ("; may see the stats of this one" if m.stats else ""))
+              + ("; may start: " + ", ".join(p.rpartition("/")[2][:-3] for p in m.starts) if m.starts else "") + ("; may see the stats of this one" if m.stats else "") + ("; its programs may move here" if m.moves else ""))
     if not machines.names():
         print("There are no machines (machine add)")
     print("What happened:", machines.LOG)
@@ -69,12 +74,17 @@ try:
         name = machines.good_name(args[1])
         old = machines.load(name)                   # nothing is allowed in one that isn't there
         machines.save(machines.Machine(name, address, int(port or machines.PORT), args[3],
-                                       args[4] != "there", args[4] != "here", old.starts if args[4] != "here" else (), old.stats))
-    elif args[0] == "stats" and len(args) == 3 and args[2] in ("yes", "no"):
+                                       args[4] != "there", args[4] != "here", old.starts if args[4] != "here" else (), old.stats, old.moves))
+    elif args[0] in ("move", "copy") and (len(args) == 3 or len(args) == 4 and args[3] == "-n"):
+        pid = moving.find(args[2])
+        for path in moving.send(args[1], pid, args[0] == "copy", len(args) == 3):
+            print(f"{path} is too large, and stayed here")
+        print(f"It goes on on {args[1]}." + (f" Copies of its files are there, in {machines.SHARED}/" if len(args) == 3 else ""))
+    elif args[0] in ("stats", "moves") and len(args) == 3 and args[2] in ("yes", "no"):
         if args[1] not in machines.names():
             raise ValueError(f"there is no machine {args[1]}")
         m = machines.load(args[1])
-        m.stats = args[2] == "yes"
+        setattr(m, args[0], args[2] == "yes")
         machines.save(m)
     elif args[0] == "remove" and len(args) == 2:
         machines.remove(args[1])

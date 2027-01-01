@@ -152,6 +152,22 @@ void view_own(struct view *v, const char *path, const char *source) {
 const char *view_source(const struct view *v, const char *path) { return v ? v->source : path; }
 const char *view_name(const struct view *v) { return v ? v->name : NULL; }
 
+/* The window that a program has here under this name is really that one, since another has its name already. */
+bool view_window(struct view *v, const char *name, const char *real) {
+    if (v->count >= MAX_NAMES || strlen(name) >= PATH_CAP || strlen(real) >= PATH_CAP) return false;
+    struct place *p = &v->places[v->count++];
+    memset(p, 0, sizeof *p);
+    p->how = CHANGES;
+    strlcpy(p->name, name, sizeof p->name);
+    strlcpy(p->real, real, sizeof p->real);
+    return true;
+}
+
+const char *view_window_name(const struct view *v, const char *real) {
+    for (int i = 0; v && i < v->count; i++) if (v->places[i].how == CHANGES && !strcmp(v->places[i].real, real)) return v->places[i].name;
+    return real;
+}
+
 /* ---- names ---- */
 static const struct place *place_of(const struct view *v, const char *path) {
     const struct place *best = NULL;
@@ -164,6 +180,8 @@ static const struct place *place_of(const struct view *v, const char *path) {
 
 static const char *in_space(const struct view *v, const char *path, char out[PATH_CAP]) {
     const struct place *p = place_of(v, path);
+    /* In a snapshot, files have their real names, and what is hidden here would be there. So it must be named to be seen. */
+    if (!p && v->count && below(path, SNAPSHOTS)) return NULL;
     if (!p) return v->others == HIDDEN ? NULL : path;
     if (p->how == HIDDEN || (p->far && !far_is(p->real))) return NULL;      /* or no longer: then it is something else */
     const char *rest = below(path, p->name), *folder = p->real[1] ? p->real : "";
@@ -326,7 +344,8 @@ char *view_names(const struct view *v, const char *path, char *found) {
 uint32_t view_mtime(const struct view *v, const char *path) { REAL(0); return fs_mtime(real); }
 int view_owner(const struct view *v, const char *path) { REAL(0); return fs_owner(real); }
 int view_read_at(const struct view *v, const char *path, size_t offset, char *to, size_t size) { REAL(FS_NONE); return fs_read_at(real, offset, to, size); }
-bool view_write(const struct view *v, const char *path, const char *data, size_t size, bool append) { REAL(false); return fs_write(real, data, size, append); }
+bool view_write(const struct view *v, const char *path, const char *data, size_t size, bool append) { REAL(false); return size || append ? fs_write(real, data, size, append) : fs_empty(real, task_pid()); }
+void view_finish(const struct view *v, const char *path) { REAL(); fs_finish(real); }
 bool view_write_at(const struct view *v, const char *path, size_t offset, const char *data, size_t size) { REAL(false); return fs_write_at(real, offset, data, size); }
 bool view_resize(const struct view *v, const char *path, size_t size) { REAL(false); return fs_resize(real, size); }
 int view_replace(const struct view *v, const char *path, const char *old, size_t old_size, const char *data, size_t size) { REAL(-1); return fs_replace(real, old, old_size, data, size); }

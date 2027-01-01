@@ -14,9 +14,14 @@ What is sent: 4 bytes with the length of the rest, a line of JSON, and for some 
                             remove path; clip (+ text); apps names; started number wrong
   from the windows' side:   set path ack set gone text (+ the text); event window (+ lines); closed window; clip (+ text);
                             start number program
-  from both:                hello version me starts stats; here; look; stats (+ text)
+  from both:                hello version me starts stats moves; here; look; stats (+ text); move number at size (+ data);
+                            moved number wrong
 
 "start" asks for a program there. This program can't start any: it writes it into /far/NAME/asked, for /bin/startd.py.
+
+"move" brings a piece of a program that is to go on there (lib/moving.py): a file in /far/NAME/leaving here, and in
+/far/NAME/arriving there, where startd makes a program of it, if the file of this machine there says "may move here: yes".
+"moved" says whether that was done.
 
 "look" asks for what the other machine is doing, and "stats" is its /proc/stats, or why not. It is only asked when a program
 here writes into /far/NAME/look, and only told if the file of the machine that asks says "stats: yes".
@@ -53,6 +58,7 @@ MAX_UNKNOWN = 4                                     # connections that haven't s
 PASTE_TIME = 5                                      # so long after a key or click, a program there may change our clipboard
 MAX_CLIPBOARD = 262144
 OWN = "pid", "space", "machine", "desktop"                     # properties that mean something on one machine only
+PIECE, MAX_MOVING = 32768, 96 << 20                  # of a program that moves
 LOOK_TIME, MAX_STATS = 3, 2000                      # an answer that hasn't come after so long is asked for again
 _property = re.compile(r"[a-z_]+$")
 _number, _line = re.compile(r"[0-9a-f]{8}$"), re.compile(r"([0-9a-f]{8}) (.*)$")
@@ -111,6 +117,9 @@ class Link:
         self.met = False                            # the other one has said hello
         self.counts = False                         # it can tell what it is doing: 0.38 and earlier can't
         self.look, self.look_seen, self.asked_at = False, 0, None      # it has asked; what is in /far/NAME/look; when we have
+        self.moves = False                          # programs can move there, or here, if that is allowed
+        self.leaving, self.sent = [], set()         # [number, file, size, how much of it is sent]; those without an answer
+        self.arrival = None                         # [number, size, how much of it is there]
         self.starts = False                         # it knows about starting programs: 0.18 and earlier don't
 
     def send(self, message, data=b""):
@@ -164,7 +173,7 @@ class Link:
                 return
             self.ready = True
             self.opened()
-            self.send({"do": "hello", "version": VERSION, "me": ME, "starts": True, "stats": True})
+            self.send({"do": "hello", "version": VERSION, "me": ME, "starts": True, "stats": True, "moves": True})
         for message, data in self.messages():
             what = message["do"]
             if not self.met:
@@ -178,6 +187,13 @@ class Link:
                 self.counts = message.get("stats") is True
                 self.greeted()
                 os.makedirs(f"{FAR}/{self.name}", exist_ok=True)
+                self.moves = message.get("moves") is True
+                if self.moves:
+                    planpi.replace(f"{FAR}/{self.name}/moves", None, "yes\n")
+            elif what == "move":
+                self.arrives(message["number"], message["at"], message["size"], data)
+            elif what == "moved":
+                self.moved(message["number"], message["wrong"])
             elif what == "look":
                 self.look = True                    # however often: it is told once in each round
             elif what == "stats":
@@ -186,6 +202,8 @@ class Link:
                 self.take(what, message, data)
         if self.met:
             self.exchange()
+            if self.moves:
+                self.move()
             self.work()
         if now() - self.heard > GONE_TIME:
             raise Broken("nothing comes from it any more")
@@ -217,6 +235,91 @@ class Link:
         if len(text) > MAX_STATS or text[-1:] != "\n" or not all(_stats.match(line) for line in text[:-1].split("\n")):
             raise ValueError("stats")
         planpi.replace(f"{FAR}/{self.name}/stats", None, text)
+
+    # ---- programs that go on somewhere else ----
+    def move(self):
+        far = f"{FAR}/{self.name}"
+        for number, _ in lines(far + "/leave"):
+            try:
+                self.leaving.append([number, f"{far}/leaving/{number}", os.stat(f"{far}/leaving/{number}").st_size, 0])
+                self.sent.add(number)
+            except OSError:
+                pass                                # it doesn't want to any more
+        while self.leaving and self.waiting < ENOUGH:
+            number, file, size, at = leaving = self.leaving[0]
+            try:
+                with open(file, "rb") as f:
+                    f.seek(at)
+                    data = f.read(PIECE)
+            except OSError:
+                data = b""
+            if data:
+                self.send({"do": "move", "number": number, "at": at, "size": size}, data)
+                leaving[3] += len(data)
+            if not data or leaving[3] >= size:
+                self.leaving.pop(0)
+        for number, wrong in lines(far + "/settled"):
+            self.send({"do": "moved", "number": number, "wrong": wrong})
+            if not self.arrival:
+                self.empty("arriving")
+
+    def empty(self, folder):
+        try:
+            os.rmdir(f"{FAR}/{self.name}/{folder}")
+        except OSError:
+            pass                                    # there is something in it, or it isn't there
+
+    def arrives(self, number, at, size, data):
+        if not isinstance(number, str) or not _number.match(number) or not isinstance(at, int) or not isinstance(size, int) or not data or not 0 <= at <= size - len(data):
+            raise ValueError("move")
+        folder = f"{FAR}/{self.name}/arriving"
+        if not at:
+            known = self.server.known.get(self.name)
+            wrong = ("programs may not be moved there. It can be allowed on that machine: Machines, " + (known.name if known else "this one") + ", Change" if not known or not known.moves
+                     else "the program is too large" if size > MAX_MOVING else "")
+            self.arrival = None if wrong else [number, size, 0]
+            delete(folder)
+            if wrong:
+                log(f"{self.name}: wanted to move a program here: {wrong[:40]}")
+                return self.send({"do": "moved", "number": number, "wrong": wrong})
+            os.mkdir(folder)
+        if not self.arrival or self.arrival[0] != number:
+            return                                  # it has been refused, and the other side doesn't know yet
+        if self.arrival[1:] != [size, at]:
+            raise ValueError("move")
+        try:
+            with open(f"{folder}/{number}", "ab") as f:
+                f.write(data)
+        except (OSError, MemoryError):
+            self.arrival = None
+            delete(folder)
+            return self.send({"do": "moved", "number": number, "wrong": "there is no room for it"})
+        self.arrival[2] += len(data)
+        if self.arrival[2] == size:
+            self.arrival = None
+            planpi.append(f"{FAR}/{self.name}/arrived", f"{number} go\n")
+
+    def moved(self, number, wrong):
+        if number not in self.sent or not isinstance(wrong, str):
+            return                                  # nobody has asked
+        self.sent.discard(number)
+        self.leaving = [x for x in self.leaving if x[0] != number]
+        file = f"{FAR}/{self.name}/moved"
+        if changes(file) and os.stat(file).st_size > 4000:
+            os.remove(file)
+        planpi.append(file, f"{number} {''.join(c if c >= ' ' else ' ' for c in wrong[:200])}\n")
+
+    def lost(self):
+        """The connection has ended."""
+        for number in list(self.sent):
+            try:
+                self.moved(number, "the connection was lost; if it runs there all the same, there are two now")
+            except OSError:
+                pass
+        if self.arrival:
+            delete(f"{FAR}/{self.name}/arriving")
+        self.empty("arriving")
+        self.empty("leaving")
 
     def close(self):
         self.tls.close()
@@ -877,7 +980,8 @@ class Server:
         self.links.remove(link)
         link.ended()
         if link.met and link.name:
-            clear(link.name, "look", "stats")      # if there is a second connection, it brings them again
+            link.lost()
+            clear(link.name, "look", "stats", "moves")      # if there is a second connection, it brings them again
         link.close()
         if link.name and link.met:
             log(f"{link.name}: connection ended: {why}")

@@ -46,10 +46,13 @@ void fs_free_node(struct node *n) {
     kfree(n);
 }
 
+struct before *fs_unfinished;
+
 static size_t weight(const struct node *n) { return sizeof *n + strlen(n->name) + 1; }
 
 /* Link that points at the named child, or where it would be inserted. */
 static struct node **child_link(struct node *dir, const char *name, bool *found) {
+    if (dir->snapshot) snapshot_open(dir);
     struct node **p = &dir->children;
     int order = 1;
     while (*p && (order = strcmp((*p)->name, name)) < 0) p = &(*p)->next;
@@ -92,9 +95,18 @@ static char live_text[4096];                    /* used with preemption disabled
 
 /* The contents of a file that isn't in blocks, and their size, which only hold until preemption is enabled again. */
 static const char *contents(const struct node *n, size_t *size) {
+    if (n->frozen) { *size = n->size; return NULL; }
     if (n->live < 2) { *size = n->size; return n->data; }
     *size = proc_text(n->pid, n->live - 2, live_text, sizeof live_text);
     return live_text;
+}
+
+/* A file whose contents are in blocks: a large one, or any in a snapshot. */
+static bool in_blocks(const struct node *n) { return n->body || n->frozen; }
+static bool read_blocks(struct node *n, size_t offset, char *to, size_t size) {
+    if (!n->frozen) return body_read(n->body, offset, to, size);
+    struct body *body = size ? snapshot_body(n) : NULL;
+    return !size || (body && body_read(body, n->skip + offset, to, size));
 }
 
 /* Records a change on the way to path: all its folders have changed too. */
@@ -141,7 +153,7 @@ int fs_stat(const char *path) {
     preempt_disable();
     struct node *n = find(path);
     size_t size = 0;
-    if (n && !n->dir) { if (n->body) size = n->size; else contents(n, &size); }
+    if (n && !n->dir) { if (in_blocks(n)) size = n->size; else contents(n, &size); }
     int r = !n ? FS_NONE : n->dir ? FS_DIR : (int)size;
     preempt_enable();
     return r;
@@ -165,12 +177,12 @@ char *fs_read(const char *path, size_t *size) {
     preempt_disable();
     struct node *n = find(path);
     size_t length = 0;
-    const char *data = n && !n->dir && !n->body ? contents(n, &length) : NULL;
-    if (n && n->body) length = n->size;
+    const char *data = n && !n->dir && !in_blocks(n) ? contents(n, &length) : NULL;
+    if (n && !n->dir && in_blocks(n)) length = n->size;
     if (n && !n->dir && (copy = kmalloc(length + 1))) {
-        if (n->body && !body_read(n->body, 0, copy, length)) { kfree(copy); copy = NULL; }
+        if (in_blocks(n) && !read_blocks(n, 0, copy, length)) { kfree(copy); copy = NULL; }
         else {
-            if (!n->body && length) memcpy(copy, data, length);
+            if (!in_blocks(n) && length) memcpy(copy, data, length);
             copy[length] = 0;
             *size = length;
         }
@@ -184,12 +196,14 @@ char *fs_list(const char *path) {
     char *out = NULL;
     preempt_disable();
     struct node *dir = find(path);
-    if (dir && dir->dir) {
+    if (dir && dir->dir && (!dir->snapshot || snapshot_open(dir))) {
+        /* The folder of snapshots isn't shown: whoever looks at everything would find everything many times. */
         size_t len = 1;
         for (struct node *c = dir->children; c; c = c->next) len += strlen(c->name) + 1;
         if ((out = kmalloc(len))) {
             char *p = out;
             for (struct node *c = dir->children; c; c = c->next) {
+                if (dir == &fs_root && !strcmp(c->name, SNAPSHOTS + 1)) continue;
                 size_t n = strlen(c->name);
                 memcpy(p, c->name, n);
                 p += n;
@@ -213,11 +227,16 @@ static bool room_for(size_t bytes) {
     return bytes <= ram && used + blocks_ram <= ram - bytes && (!fs_limit || (bytes <= fs_limit && all <= fs_limit - bytes));
 }
 
-static bool making_live;                        /* only the kernel makes something in /proc */
+static bool making_live;                        /* only the kernel makes something in /proc, and in /snapshots */
+
+static bool in_snapshots(const char *path) {
+    size_t n = strlen(SNAPSHOTS);
+    return strlen(path) >= n && !memcmp(path, SNAPSHOTS, n) && (!path[n] || path[n] == '/');
+}
 
 /* Returns the node at path, creating it if needed; NULL on any conflict. */
 static struct node *create(const char *path, bool dir) {
-    if (!path[1]) return NULL;
+    if (!path[1] || (!making_live && in_snapshots(path))) return NULL;
     struct node *parent;
     char name[NAME_CAP];
     bool found;
@@ -249,6 +268,49 @@ static void drop_data(struct node *n) {
     n->cap = 0;
 }
 
+static void drop_before(struct node *n) {
+    struct before *b = n->before, **p = &fs_unfinished;
+    if (!b) return;
+    while (*p != b) p = &(*p)->next;
+    *p = b->next;
+    struct node was = { .data = b->data, .size = b->size, .cap = b->cap, .body = b->body };
+    drop_data(&was);
+    n->before = NULL;
+    kfree(b);
+}
+
+/* It is written: from now on the disk has what is in it now. */
+static void finish(struct node *n) {
+    if (!n->before) return;
+    drop_before(n);
+    n->dirty = true;
+    fs_save_count++;
+}
+
+void fs_finish_old(uint32_t ticks) {
+    for (struct before *b = fs_unfinished, *next; b; b = next) {
+        next = b->next;
+        if (uptime_ticks() - b->since >= ticks) finish(b->node);
+    }
+}
+
+void fs_finish_all(int pid) {
+    preempt_disable();
+    for (struct before *b = fs_unfinished, *next; b; b = next) {
+        next = b->next;
+        if (b->pid == pid || pid < 0) finish(b->node);
+    }
+    preempt_enable();
+}
+
+void fs_finish(const char *path) {
+    if (far_is(path)) return;
+    preempt_disable();
+    struct node *n = fs_unfinished ? find(path) : NULL;
+    if (n && !n->frozen) finish(n);
+    preempt_enable();
+}
+
 /* Makes room for size bytes; the contents stay. */
 static bool reserve(struct node *n, size_t size) {
     if (size <= n->cap) return true;
@@ -275,11 +337,11 @@ static bool make_large(struct node *n) {
     drop_data(n);
     n->body = body;
     n->size = size;
-    n->dirty = true;
+    n->dirty |= !n->before;
     return true;
 }
 
-static bool put(struct node *n, size_t offset, const char *data, size_t size) {
+static bool put_there(struct node *n, size_t offset, const char *data, size_t size) {
     if (offset > FS_LONGEST || size > FS_LONGEST - offset) return false;
     bool can = blocks_total && !n->ram && !blocks_failed;
     if (!n->body && !((offset + size <= LARGE || !can) && reserve(n, offset + size)) && !(can && make_large(n))) return false;
@@ -291,12 +353,22 @@ static bool put(struct node *n, size_t offset, const char *data, size_t size) {
     }
     if (offset + size > n->size) n->size = offset + size;
     n->mtime = now();
-    n->dirty = true;
+    n->dirty |= !n->before;
     return true;
+}
+
+/* If there is no room, what the file held before makes some. */
+static bool put(struct node *n, size_t offset, const char *data, size_t size) {
+    if (n->frozen) return false;
+    if (put_there(n, offset, data, size)) return true;
+    if (!n->before) return false;
+    finish(n);
+    return put_there(n, offset, data, size);
 }
 
 /* Other contents instead of those; if there is no room, those stay. */
 static bool replace_contents(struct node *n, const char *data, size_t size) {
+    if (n->frozen) return false;
     if (!size) drop_data(n);
     if (!n->body && (size <= LARGE || n->ram || !blocks_total || blocks_failed) && reserve(n, size)) {
         n->size = 0;
@@ -310,7 +382,7 @@ static bool replace_contents(struct node *n, const char *data, size_t size) {
     n->body = new.body;
     n->size = new.size;
     n->mtime = new.mtime;
-    n->dirty = true;
+    n->dirty |= !n->before;
     return true;
 }
 
@@ -333,6 +405,27 @@ bool fs_write(const char *path, const char *data, size_t size, bool append) {
     return ok;
 }
 
+/* A program begins to write the file anew. Until it has finished (it closes the file, or ends, or 30 seconds have gone by),
+ * the disk keeps what was there before. */
+bool fs_empty(const char *path, int pid) {
+    if (far_is(path)) return far_write(path, "", 0, false);
+    preempt_disable();
+    struct node *n = find(path);
+    struct before *b = n && !n->dir && !n->live && !n->frozen && !n->ram && !n->owner && !n->before && n->size && store_state == STORE_ON ? kmalloc(sizeof *b) : NULL;
+    if (b) {
+        *b = (struct before){ fs_unfinished, n, n->data, n->size, n->cap, n->body, n->mtime, uptime_ticks(), pid };
+        fs_unfinished = n->before = b;
+        n->data = NULL;
+        n->size = n->cap = 0;
+        n->body = NULL;
+        n->mtime = now();
+        touch(path);
+    }
+    bool ok = b || fs_write(path, "", 0, false);
+    preempt_enable();
+    return ok;
+}
+
 bool fs_write_at(const char *path, size_t offset, const char *data, size_t size) {
     if (far_is(path)) return far_write_at(path, offset, data, size);
     preempt_disable();
@@ -350,11 +443,11 @@ bool fs_resize(const char *path, size_t size) {
     if (far_is(path)) return far_resize(path, size);
     preempt_disable();
     struct node *n = find(path);
-    bool ok = n && !n->dir && !n->live;
+    bool ok = n && !n->dir && !n->live && !n->frozen;
     if (ok && size >= n->size) ok = put(n, size, "", 0);
     else if (ok) {
         ok = n->body ? body_shorten(n->body, size) : reserve(n, n->size);       /* one from the kernel can't change there */
-        if (ok) { n->size = size; n->mtime = now(); n->dirty = true; }
+        if (ok) { n->size = size; n->mtime = now(); n->dirty |= !n->before; }
     }
     if (ok) touch(path);
     preempt_enable();
@@ -367,13 +460,13 @@ int fs_read_at(const char *path, size_t offset, char *buf, size_t size) {
     struct node *n = find(path);
     int r = !n ? FS_NONE : n->dir ? FS_DIR : 0;
     size_t length = 0;
-    const char *data = r || n->body ? NULL : contents(n, &length);
-    if (!r && n->body) length = n->size;
+    const char *data = r || in_blocks(n) ? NULL : contents(n, &length);
+    if (!r && in_blocks(n)) length = n->size;
     if (offset < length) {
         if (size > length - offset) size = length - offset;
         r = size;
-        if (!n->body) memcpy(buf, data + offset, size);
-        else if (!body_read(n->body, offset, buf, size)) r = FS_DAMAGED;
+        if (!in_blocks(n)) memcpy(buf, data + offset, size);
+        else if (!read_blocks(n, offset, buf, size)) r = FS_DAMAGED;
     }
     preempt_enable();
     return r;
@@ -417,6 +510,16 @@ bool fs_mkdir_owned(const char *path, int owner) {
     return n != NULL;
 }
 
+bool fs_own(const char *path, int owner) {
+    if (far_is(path)) return false;
+    preempt_disable();
+    struct node *n = find(path);
+    bool ok = n && n->dir && !n->owner && !n->snapshot && !n->frozen;
+    if (ok) { n->owner = owner; touch(path); }
+    preempt_enable();
+    return ok;
+}
+
 int fs_owner(const char *path) {
     int owner = 0;
     preempt_disable();
@@ -438,6 +541,8 @@ int fs_owner(const char *path) {
 
 /* Recursion is bounded by PATH_CAP, which limits how deep folders can nest. */
 static void destroy(struct node *n) {
+    if (n->snapshot) { snapshot_close(n); snapshots_removed = true; }
+    drop_before(n);
     while (n->children) {
         struct node *c = n->children;
         n->children = c->next;
@@ -461,7 +566,7 @@ bool fs_remove(const char *path) {
     bool found;
     preempt_disable();
     struct node **link = lookup(path, &parent, name, &found);
-    if (found && (*link)->live && !making_live) found = false;
+    if (found && !making_live && ((*link)->live || ((*link)->frozen && !(*link)->snapshot))) found = false;
     if (found) {
         struct node *n = *link;
         *link = n->next;
@@ -551,7 +656,7 @@ bool fs_remove_empty(const char *path) {
     if (far_is(path)) return fs_remove(path);
     preempt_disable();
     struct node *n = find(path);
-    bool ok = n && n->dir && !n->children && fs_remove(path);
+    bool ok = n && n->dir && (n->snapshot || !n->children) && fs_remove(path);
     preempt_enable();
     return ok;
 }
@@ -560,7 +665,7 @@ int fs_take(const char *path, char *buf, size_t cap) {
     if (far_is(path)) return FS_NONE;
     preempt_disable();
     struct node *n = find(path);
-    int size = n && n->live ? FS_NONE : fs_stat(path);
+    int size = n && (n->live || n->frozen) ? FS_NONE : fs_stat(path);
     if (size >= 0 && (size_t)size <= cap) {
         fs_read_at(path, 0, buf, size);
         fs_remove(path);
@@ -571,20 +676,20 @@ int fs_take(const char *path, char *buf, size_t cap) {
 
 void fs_wait(const char *path, uint32_t seen, bool forever, uint32_t until) {
     uint32_t f = irq_save();
-    if (fs_changes(path) == seen && (forever || (int32_t)(until - uptime_ticks()) > 0) && !task_interrupted()) {
+    if (fs_changes(path) == seen && (forever || (int32_t)(until - uptime_ticks()) > 0) && !task_freezing() && !task_interrupted()) {
         if (forever) task_wait_on(&activity);
         else task_wait_until(&activity, until);
     }
     irq_restore(f);
 }
 
-static bool holds(const struct node *n, const char *old, size_t size) {
+static bool holds(struct node *n, const char *old, size_t size) {
     static char piece[512];                     /* used with preemption disabled */
     if (n->size != size) return false;
-    if (!n->body) return !size || !memcmp(n->data, old, size);
+    if (!in_blocks(n)) return !size || !memcmp(n->data, old, size);
     for (size_t at = 0; at < size; at += sizeof piece) {
         size_t some = size - at < sizeof piece ? size - at : sizeof piece;
-        if (!body_read(n->body, at, piece, some) || memcmp(piece, old + at, some)) return false;
+        if (!read_blocks(n, at, piece, some) || memcmp(piece, old + at, some)) return false;
     }
     return true;
 }
@@ -623,7 +728,7 @@ static void set_ram(struct node *n, bool ram) {
 bool fs_rename(const char *from, const char *to) {
     if (far_is(from) || far_is(to)) return far_rename(from, to);
     size_t len = strlen(from);
-    if (!from[1] || !to[1]) return false;
+    if (!from[1] || !to[1] || in_snapshots(from) || in_snapshots(to)) return false;
     if (!strcmp(from, to)) return fs_stat(from) != FS_NONE;
     if (strlen(to) > len && !memcmp(from, to, len) && to[len] == '/') return false; /* a folder into itself */
     struct node *parent;
@@ -632,6 +737,7 @@ bool fs_rename(const char *from, const char *to) {
     preempt_disable();
     struct node *n = find(from);
     lookup(to, &parent, name, &found);
+    if (n && !n->dir) finish(n);
     if (n && parent && !n->live && !parent->live && n->owner == parent->owner && strlen(to) + depth_below(n) < PATH_CAP) {
         struct node **link = child_link(parent, name, &found);
         struct node *old = found ? *link : NULL;
@@ -679,10 +785,47 @@ bool fs_attach(struct node *parent, struct node *n) {
 }
 
 void fs_settle(struct node *dir) {
-    for (struct node *n = dir->children; n; n = n->next) {
+    for (struct node *n = dir->snapshot ? NULL : dir->children; n; n = n->next) {
         if (n->dir) fs_settle(n);
         else if (!n->body && !n->ram && n->cap && n->size > LARGE && make_large(n)) fs_save_count++;
     }
+}
+
+/* The folder of a year, or with a name a snapshot in it. make: if it isn't there; for a snapshot, body must be put in then. */
+struct node *fs_snapshot_node(uint32_t year, const char *name, bool make) {
+    char path[64];
+    ksnprintf(path, sizeof path, name ? SNAPSHOTS "/%04u/%s" : SNAPSHOTS "/%04u", year, name);
+    struct node *n = find(path);
+    if (n || !make) return n;
+    making_live = true;
+    char on_the_way[64];
+    for (size_t i = 1; path[i]; i++) if (path[i] == '/') { strlcpy(on_the_way, path, i + 1); create(on_the_way, true); }
+    n = create(path, true);
+    making_live = false;
+    if (n) touch(path);
+    return n;
+}
+
+struct node *fs_child(struct node *dir, const char *name) {
+    bool found = false;
+    struct node **link = dir && dir->dir ? child_link(dir, name, &found) : NULL;
+    return found ? *link : NULL;
+}
+
+/* Whether old, from a snapshot, holds what the file has, or had before. */
+bool fs_same(struct node *n, const struct before *b, struct node *old) {
+    if (!old || old->dir || !old->frozen) return false;
+    return b ? !b->body && holds(old, b->data, b->size) : !n->body && holds(old, n->data, n->size);
+}
+
+/* Takes something out of the tree that isn't on the disk. */
+void fs_unlink(struct node *parent, struct node *n) {
+    struct node **link = &parent->children;
+    while (*link != n) link = &(*link)->next;
+    *link = n->next;
+    fs_count--;
+    used -= weight(n);
+    fs_free_node(n);
 }
 
 void fs_forget(void) {
@@ -707,12 +850,12 @@ extern const struct bundled bundle[];
 static uint32_t file_sum(const char *path) {
     struct node *n = find(path);
     if (!n || n->dir) return 0;
-    if (!n->body) return crc32(0, n->data, n->size);
+    if (!in_blocks(n)) return crc32(0, n->data, n->size);
     static char piece[4096];
     uint32_t sum = 0;
     for (size_t at = 0; at < n->size; at += sizeof piece) {
         size_t some = n->size - at < sizeof piece ? n->size - at : sizeof piece;
-        if (!body_read(n->body, at, piece, some)) return 0;
+        if (!read_blocks(n, at, piece, some)) return 0;
         sum = crc32(sum, piece, some);
     }
     return sum;
@@ -885,7 +1028,7 @@ static void install_all(void) {
         uint32_t sum = crc32(0, b->start, b->end - b->start), old;
         bool known = listed(before, b->path, &old);
         int there = fs_stat(b->path);
-        if (!known ? there == FS_NONE : old != sum && there >= 0 && file_sum(b->path) == old) install(b);
+        if (!known || (store_repaired && there == FS_NONE) ? there == FS_NONE : old != sum && there >= 0 && file_sum(b->path) == old) install(b);
         else if (there >= 0 && file_sum(b->path) != sum && (!known || old != sum))
             kprintf("%s has a new version; yours was kept.\n", b->path);
         struct node *n = find(b->path);         /* the same, but read from the disk */

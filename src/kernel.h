@@ -4,7 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define PLANPI_VERSION "0.48"
+#define PLANPI_VERSION "0.50"
 #define PAGE_SIZE 4096u
 #define TIMER_HZ 100u
 
@@ -164,6 +164,8 @@ bool user_space_stack(struct user_space *s, uint32_t at); /* one more page for t
 bool user_space_screen(struct user_space *s, const void *from, size_t size);
 bool user_range(struct user_space *s, uint32_t at, size_t size, bool write); /* is all of it the program's? */
 size_t user_space_size(const struct user_space *s); /* bytes of heap */
+uint32_t user_space_lowest(struct user_space *s); /* where its stack begins now */
+bool user_space_copy(struct user_space *s, uint32_t at, char *data, size_t size, bool write); /* data: the current program's; at: variables, heap or stack */
 void user_open(void);                        /* the kernel may touch the program's memory, */
 void user_shut(void);                        /* and no longer */
 
@@ -200,6 +202,8 @@ struct task {
     volatile bool killed; /* stops at the next chance to switch tasks */
     volatile bool interrupted; /* Ctrl-C: blocking calls return early */
     volatile bool released; /* it goes on in the background: nobody waits for it any more */
+    volatile bool freezing, frozen, made, resting;  /* see task_freeze and task_make */
+    int holder;           /* who has frozen it */
 };
 
 void tasks_init(void);
@@ -207,6 +211,15 @@ void tasks_init(void);
 int task_spawn(const char *name, void (*entry)(void *), void *program, size_t stack_size);
 bool task_kill(int pid);
 bool task_hold(int pid, bool stop);          /* lets it rest, or go on */
+bool task_freeze(int pid);                   /* the same, between two instructions of its own, for the current task to write it down (moving.c) */
+void task_thaw(int pid);
+void task_make(int pid);                     /* just started: it waits for task_thaw, and ends if the current task ends before */
+bool task_freezing(void);                    /* the current task: what waits for news should return */
+bool task_freezes(void);
+bool task_made(int pid);
+void task_rest(uint32_t ms);                 /* sleeps, but not while it is to be frozen */
+struct user_frame;
+const struct user_frame *task_frozen(int pid, const uint8_t **fpu);     /* its registers; NULL: the current task doesn't hold it */
 void task_interrupt(int pid);
 bool task_interrupted(void);                 /* has Ctrl-C been pressed? Clears it. */
 uint32_t task_stack_base(void);              /* lowest address of the current stack */
@@ -250,6 +263,9 @@ char *fs_read(const char *path, size_t *size); /* kfree the result; NULL on fail
 char *fs_list(const char *path);             /* "a\nb\n", sorted; kfree the result */
 bool fs_write(const char *path, const char *data, size_t size, bool append);
 bool fs_write_at(const char *path, size_t offset, const char *data, size_t size); /* existing file */
+bool fs_empty(const char *path, int pid);    /* begins to write it anew; the disk keeps the old contents until */
+void fs_finish(const char *path);            /* that is done, */
+void fs_finish_all(int pid);                 /* or the program has ended; -1: all of them */
 int fs_read_at(const char *path, size_t offset, char *buf, size_t size); /* bytes read, or FS_* */
 uint32_t fs_mtime(const char *path);         /* seconds since 1970 */
 bool fs_rename(const char *from, const char *to);
@@ -269,6 +285,7 @@ void fs_wait(const char *path, uint32_t seen, bool forever, uint32_t until); /* 
 /* Folders may have an owner: the pid of a limited program, or OWNER_KERNEL. What is in them
  * has the same one, and isn't saved on the disk. 0: none. */
 #define OWNER_KERNEL (-1)
+bool fs_own(const char *path, int owner);     /* a folder that nobody owns yet */
 bool fs_mkdir_owned(const char *path, int owner);
 bool fs_live(const char *path, int pid, int file); /* makes one of /proc; file: -1 for a folder */
 void fs_live_remove(const char *path);
@@ -359,6 +376,8 @@ void store_task(void *arg);
 void store_step(void);
 bool store_sync(void);
 bool store_saved(void);
+enum { SNAPSHOT_FAILED, SNAPSHOT_NONE, SNAPSHOT_FULL, SNAPSHOT_MADE };   /* NONE: there is no disk that can hold any */
+int store_snapshot(char name[16]);           /* waits until it is on the disk; the name is such as 2026/1231-1 */
 uint32_t blocks_spare_pages(void);           /* blocks.c: that only hold what is on the disk, too */
 bool blocks_give_back(void);
 uint32_t crc32(uint32_t crc, const void *data, size_t size);
@@ -388,6 +407,8 @@ struct view;
 enum { VIEW_NONE = -1, VIEW_MEMORY = -2 };
 int view_load(const char *name, struct view **out); /* 0, VIEW_*, or the line with a mistake; kfree it */
 struct view *view_copy(const struct view *v);
+const char *view_window_name(const struct view *v, const char *real);
+bool view_window(struct view *v, const char *name, const char *real);
 void view_own(struct view *v, const char *path, const char *source); /* the program: its name, and the real one */
 const char *view_source(const struct view *v, const char *path); /* the real name of the program */
 const char *view_name(const struct view *v);
@@ -428,6 +449,7 @@ char *view_names(const struct view *v, const char *path, char *found);
 uint32_t view_mtime(const struct view *v, const char *path);
 int view_owner(const struct view *v, const char *path);
 int view_read_at(const struct view *v, const char *path, size_t offset, char *to, size_t size);
+void view_finish(const struct view *v, const char *path);
 bool view_write(const struct view *v, const char *path, const char *data, size_t size, bool append);
 bool view_resize(const struct view *v, const char *path, size_t size);
 bool view_write_at(const struct view *v, const char *path, size_t offset, const char *data, size_t size);

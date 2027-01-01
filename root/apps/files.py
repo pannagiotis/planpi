@@ -4,13 +4,14 @@ import sys
 import time
 
 import planpi
+import snapshot_files
 from command import copy_tree, inside, move_tree, size_text
 from starting import NotStarted, shared_file, start
 from window import Window, dialog
 
 CLIPBOARD = shared_file("files-clipboard", "/windows/.clipboard")       # "copy" or "cut", then a path on each line; for all Files windows
-BUTTONS = "Up", "New folder", "New file", "Copy", "Cut", "Paste", "Rename", "Delete"
-MENU = "Open", "Edit as text", "Run", "Run as administrator", "Run in a space", "Copy", "Cut", "Paste", "Rename", "Delete", "Select all", "Show or hide .files"
+BUTTONS = "Up", "New folder", "New file", "Copy", "Cut", "Paste", "Rename", "Delete", "Days back"
+MENU = "Open", "Edit as text", "Run", "Run as administrator", "Run in a space", "Copy", "Cut", "Paste", "Rename", "Delete", "Select all", "Earlier versions", "Days back", "Bring back", "Show or hide .files"
 
 PICTURES = ".ppm", ".png", ".jpg", ".jpeg", ".gif", ".webp"
 folder = "/"
@@ -99,7 +100,8 @@ def status(message=None):
 def go(path, select=()):
     global folder
     folder = path
-    w.set(title="Files: " + path)
+    past = snapshot_files.inside(path)
+    w.set(title=f"Files: {past[1]}, as it was {snapshot_files.when(past[0])}" if past else "Files: " + path)
     w["path"].text = path
     fill(select)
 
@@ -269,6 +271,49 @@ def delete():
         fill([])
 
 
+def days_back():
+    """This folder, as it was some days ago."""
+    past = snapshot_files.inside(folder)
+    here = past[1] if past else folder
+    text = f"{here}\nHow many days back? 0: how it is now"
+    while True:
+        days = dialog("Days back", text, ("Go", "Cancel"), "0" if past else "1")
+        if days is None:
+            return
+        if days.strip().isdigit() and int(days) < 36500:
+            break
+        text = "A number of days, such as 7. 0: how it is now"
+    days = int(days)
+    if not days:
+        while not os.path.isdir(here):          # it is deleted now
+            here = os.path.dirname(here)
+        return go(here)
+    among = snapshot_files.every()
+    if not among:
+        return dialog("Days back", "There is no snapshot yet. One is made each day,\nand Snapshots in the menu makes one now.")
+    one = snapshot_files.days_back(days)
+    old = one or among[0]
+    there = old + here if here != "/" else old
+    if not os.path.isdir(there):
+        return dialog("Days back", f"{here}\nisn't in the snapshot of {snapshot_files.when(old)}.")
+    go(there)
+    status("Only to look at and to copy; the menu has \"Bring back\"." if one else "There is none that old: this is the oldest one.")
+
+
+def bring_back():
+    if not snapshot_files.inside(folder):
+        return status("\"Days back\" first: then this brings back what is selected.")
+    those = [full(n) for n in chosen()] or [folder]
+    where = snapshot_files.inside(those[0])[1]
+    if where == "/":
+        return status("Open a folder first, or select something.")
+    what = where if len(those) == 1 else f"{len(those)} files or folders to {os.path.dirname(where)}"
+    if dialog("Bring back", f"Bring back {what}\nas it was {snapshot_files.when(snapshot_files.inside(folder)[0])}?\nFiles of the same name are replaced; others stay.\n"
+              "A snapshot of now is made first, so nothing is lost.", ("Bring back", "Cancel")) == "Bring back":
+        kept = snapshot_files.bring_back(*those)
+        status("Done. How it was until now: " + kept)
+
+
 def select_all():
     fill([n for n in names if n != ".."])
 
@@ -294,6 +339,12 @@ def do(action):
             delete()
         elif action == "Select all":
             select_all()
+        elif action == "Earlier versions":
+            start_program("/apps/snapshots.py", full(selected[0]) if selected else folder)
+        elif action == "Days back":
+            days_back()
+        elif action == "Bring back":
+            bring_back()
         elif action == "Show or hide .files":
             hidden = not hidden
             fill()
@@ -328,7 +379,7 @@ w.add("text", "status", x=10, y=-24, width=-24, height=16, color="grey")
 w.set(focus="list")
 first = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else "/home"
 go(first if os.path.isdir(first) else "/")
-KEYS = {3: "Copy", 24: "Cut", 22: "Paste", 1: "Select all", 8: "Up", 14: "New folder", 18: "Rename", planpi.DELETE: "Delete"}
+KEYS = {2: "Days back", 3: "Copy", 24: "Cut", 22: "Paste", 1: "Select all", 8: "Up", 14: "New folder", 18: "Rename", planpi.DELETE: "Delete"}
 seen = planpi.changes(folder)
 for event in w.events(every=1):
     if event.kind == "click":

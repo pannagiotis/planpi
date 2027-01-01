@@ -565,6 +565,47 @@ def stats(a, b):
     until("the windows are still there", b, "ls /windows", "Hello")
 
 
+PUSHES = r"""
+def one(**k): return dict({"do": "move", "number": "0123abcd", "at": 0, "size": 40}, **k)
+ALL = [[(one(number="../../home"), b"x")], [(one(number=5), b"x")], [(one(at=-1), b"x")], [(one(size=-1), b"x")], [(one(), b"")], [(one(size=10), b"x" * 11)], [(one(at="0"), b"x")],
+       [({"do": "move"}, b"x")], [(one(), b"x" * 10), (one(at=20), b"x" * 10)], [(one(), b"x" * 10), (one(at=10, size=90), b"x" * 10)],
+       [(one(at=5), b"x")], [(one(size=2000000000), b"x")], [({"do": "moved", "number": "0123abcd", "wrong": ""}, b"")], [(one(), b"\xff" * 40)], [(one(), b"\0" * 40)], [(one(), b"\0\0\0\2{}" + b"x" * 34)]]
+for i, what in enumerate(ALL):
+    t = meet(); send(t, {"do": "hello", "version": 1, "moves": True})
+    end, got = time.time() + 3, b""
+    try:
+        for head, data in what: send(t, head, data)
+        while time.time() < end:
+            try: d = t.recv(5000)
+            except OSError as e:
+                if e.errno == 104: break
+                continue
+            if not d: break
+            got += d
+    except OSError: pass
+    at = got.find(b'"moved"')
+    print("push", i, "cut" if time.time() < end else "answered" if at >= 0 else "quiet")
+    t.close(); time.sleep(0.3)
+print("all pushed")
+"""
+
+
+def pushes(a, b, start):
+    """A machine that sends something else than programs."""
+    for allowed in "no", "yes":
+        b.run(f"machine moves ann {allowed}")
+        a.put("/pushes.py", start + PUSHES)
+        a.send("/pushes.py")
+        out = a.wait("all pushed", 300)
+        a.prompt()
+        got = dict(re.findall(r"push (\d+) (\w+)", out))
+        print("     ", " ".join(got.values()))
+        check(f"machines: hostile: pieces of programs, allowed: {allowed}", len(got) == 16 and all(got[str(i)] == "cut" for i in range(8)) and got["12"] == "quiet"
+              and all(got[str(i)] == "answered" for i in (11, 13, 14, 15)) and (allowed == "no" or got["8"] == got["9"] == "cut"), out)
+    check("machines: hostile: nothing runs, nothing is left", "arriving" not in b.run("ls /far/ann") and "moved" not in b.run("ls /home/spaces"), b.run("ls /far/ann") + b.run("ls /home/spaces"))
+    b.run("machine moves ann no")
+
+
 LIES = r"""
 GOOD = "time: %d.00\ncycles: 9\nidle: 1\nload: 1.00\nmemory: 5\nfree: 9\nswitches: 1\ninterrupts: 1\ncalls: 1\nbytes in: 1\nbytes out: 1\n"
 ALL = ["", "x", "cycles: 5", "cycles: -5\n", "cycles: 1e9\n", "a/b: 5\n", "cycles: 5\n\nfill 0 0 9 9 #fff\n", "wrong: \x1b[2J\n", "wrong: " + "x" * 90 + "\n", "cycles: 5\n" * 900, b"\xff\xfe\n"]
@@ -643,6 +684,7 @@ def hostile(a, b, key, port):
     check("machines: hostile: can't change the clipboard", "mine" in b.run("cat /clipboard"))
     a.prompt()
     lies(a, b, source[:source.index("import planpi\nfor name, what in")])
+    pushes(a, b, source[:source.index("import planpi\nfor name, what in")])
     out = b.run("cat /home/settings/general")
     check("machines: hostile: nothing else has changed", out == settings and "x" not in b.run("ls /windows").split(), out)
     until("hostile: all its windows are gone", b, "ls /windows", r"^(?!.*(Kind|Bad|\bW\b))")
